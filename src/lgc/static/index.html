@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LangGraph Canvas</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#0f172a; height:100vh; display:grid; grid-template:48px 1fr 230px / 230px 1fr; }
+  header { grid-column:1/3; display:flex; align-items:center; gap:8px; padding:0 12px; border-bottom:1px solid #cbd5e1; background:#f8fafc; }
+  header b { margin-right:8px; }
+  header .grow { flex:1; }
+  button { font:inherit; padding:5px 10px; border:1px solid #94a3b8; background:#fff; border-radius:5px; cursor:pointer; }
+  button:hover { background:#f1f5f9; }
+  button.primary { background:#1d4ed8; color:#fff; border-color:#1d4ed8; }
+  input, select, textarea { font:inherit; border:1px solid #cbd5e1; border-radius:4px; padding:3px 5px; }
+  aside { grid-row:2/4; border-right:1px solid #cbd5e1; overflow:auto; padding:8px; }
+  aside h4 { margin:10px 4px 4px; font-size:11px; color:#64748b; text-transform:uppercase; }
+  .dag { padding:5px 8px; border-radius:5px; cursor:pointer; display:flex; justify-content:space-between; gap:6px; }
+  .dag:hover, .dag.on { background:#e0e7ff; }
+  .pill { font-size:10px; padding:0 6px; border-radius:8px; background:#d1fae5; color:#047857; white-space:nowrap; }
+  .pill.bad { background:#fee2e2; color:#b91c1c; } .pill.busy { background:#fef3c7; color:#b45309; }
+  #stage { position:relative; overflow:auto; background:#f1f5f9 radial-gradient(#cbd5e1 1px, transparent 1px) 0 0/20px 20px; }
+  #world { position:relative; width:3000px; height:2000px; }
+  #wires { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  #wires path { fill:none; stroke:#475569; stroke-width:2; pointer-events:stroke; cursor:pointer; }
+  #wires path:hover { stroke:#dc2626; stroke-width:3; }
+  .node { position:absolute; width:260px; background:#fff; border:1.5px solid #64748b; border-radius:8px; box-shadow:0 1px 3px #0002; }
+  .node.categorize { border-color:#9333ea; }
+  .node .head { display:flex; align-items:center; gap:6px; padding:5px 8px; background:#e2e8f0; border-radius:7px 7px 0 0; cursor:move; }
+  .node.categorize .head { background:#f3e8ff; }
+  .node .head span { font-size:10px; font-weight:700; text-transform:uppercase; color:#475569; }
+  .node .head input { flex:1; min-width:0; }
+  .node .head .x { border:none; background:none; padding:0 4px; color:#64748b; }
+  .node .body { padding:8px; display:grid; gap:5px; }
+  .node textarea { width:100%; height:64px; resize:vertical; }
+  .node select, .node .cats { width:100%; }
+  .port { position:absolute; width:14px; height:14px; border-radius:50%; background:#fff; border:2px solid #475569; cursor:crosshair; }
+  .port.in { left:-8px; top:12px; }
+  .port.out { right:-8px; }
+  .port.out:hover, .node.target .port.in { background:#1d4ed8; border-color:#1d4ed8; }
+  .outs { position:absolute; right:0; top:44px; display:grid; gap:8px; }
+  .outs div { position:relative; height:14px; }
+  .outs label { position:absolute; left:12px; top:-2px; font-size:10px; background:#f3e8ff; padding:0 5px; border-radius:6px; white-space:nowrap; }
+  .result { margin:0 8px 8px; padding:5px 7px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:5px; font-size:11.5px; white-space:pre-wrap; max-height:110px; overflow:auto; }
+  .result.skipped { background:#f8fafc; border-color:#e2e8f0; color:#94a3b8; }
+  footer { border-top:1px solid #cbd5e1; display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:8px 10px; overflow:hidden; }
+  footer > div { display:flex; flex-direction:column; gap:5px; min-height:0; }
+  footer textarea, footer pre { flex:1; margin:0; width:100%; overflow:auto; font:12px ui-monospace,Menlo,monospace; border:1px solid #cbd5e1; border-radius:4px; padding:6px; background:#fff; white-space:pre-wrap; }
+  #banner { position:fixed; left:50%; top:56px; transform:translateX(-50%); padding:7px 14px; border-radius:6px; background:#0f172a; color:#fff; display:none; max-width:70vw; z-index:9; white-space:pre-wrap; }
+  #banner.err { background:#b91c1c; }
+  dialog { width:min(900px,90vw); border:1px solid #94a3b8; border-radius:8px; padding:0; }
+  dialog pre { margin:0; padding:14px; max-height:70vh; overflow:auto; font:12px ui-monospace,Menlo,monospace; }
+  dialog form { padding:8px 14px; border-top:1px solid #e2e8f0; text-align:right; }
+</style>
+</head>
+<body>
+<header>
+  <b>LangGraph Canvas</b>
+  <input id="dagId" placeholder="dag-id" size="18" title="lowercase letters, digits, -">
+  <input id="dagName" placeholder="Display name" size="22">
+  <button id="addPrompt">+ Prompt Box</button>
+  <button id="addCat">+ Categorize Box</button>
+  <span id="ownerNote" style="color:#b45309"></span>
+  <span class="grow"></span>
+  <span id="who" style="color:#64748b"></span>
+  <button id="save">Save</button>
+  <button id="code">Code</button>
+  <button id="deploy" class="primary">Deploy</button>
+</header>
+<aside>
+  <button id="new" style="width:100%">+ New DAG</button>
+  <div id="dagList"></div>
+</aside>
+<div id="stage"><div id="world"><svg id="wires"></svg></div></div>
+<footer>
+  <div>
+    <div><b>Test input</b> <button id="sample">Load a sample</button> <button id="run" class="primary">Test Run</button></div>
+    <textarea id="transcript" placeholder="Paste a transcript here"></textarea>
+  </div>
+  <div>
+    <div><b>Result</b> <span id="status" style="color:#64748b"></span></div>
+    <pre id="output"></pre>
+  </div>
+</footer>
+<div id="banner"></div>
+<dialog id="codeDialog"><pre id="codeText"></pre><form method="dialog"><button>Close</button></form></dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const world = $('world'), wires = $('wires');
+let me = null, models = [], dag = blank(), currentOwner = null, sampleIndex = 0, pollTimer = null;
+
+function blank() { return { schema_version: 1, id: '', name: '', nodes: [], edges: [] }; }
+
+function banner(text, isError) {
+  const el = $('banner');
+  el.textContent = text; el.className = isError ? 'err' : ''; el.style.display = 'block';
+  clearTimeout(banner.timer);
+  banner.timer = setTimeout(() => el.style.display = 'none', isError ? 9000 : 2500);
+}
+
+// ---- API, with the token recovery ladder: silent refresh, then one full-page sign-in ----
+async function api(method, url, body, isRetry) {
+  const response = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    if (!isRetry && (await fetch('/.auth/refresh').catch(() => ({ ok: false }))).ok) return api(method, url, body, true);
+    if (!sessionStorage.getItem('lgcReauthTried')) {
+      sessionStorage.setItem('lgcReauthTried', '1');
+      // fetch cannot follow a redirect to the Entra sign-in page; the whole page has to go.
+      location.assign('/.auth/login/aad?post_login_redirect_uri=' + encodeURIComponent(location.pathname));
+      return new Promise(() => {});
+    }
+    throw new Error(`Sign-in could not be renewed (${data.reason || ''} ${(data.codes || []).join(',')}). Use /.auth/logout and sign in again.`);
+  }
+  if (!response.ok) throw new Error(data.errors ? data.errors.join('\n') : (data.detail || data.reason || response.statusText));
+  sessionStorage.removeItem('lgcReauthTried');
+  return data;
+}
+const guard = fn => async (...args) => { try { await fn(...args); } catch (err) { banner(err.message, true); } };
+
+// ---- canvas ----
+function uid() { return 'n' + Math.random().toString(36).slice(2, 8); }
+
+function addNode(type) {
+  const n = dag.nodes.length + 1, stage = $('stage');
+  dag.nodes.push({ id: uid(), type, name: (type === 'prompt' ? 'prompt_' : 'category_') + n, model: models[0] || '', system: '',
+    prompt: '', temperature: 0, x: stage.scrollLeft + 60 + (n % 5) * 30, y: stage.scrollTop + 40 + (n % 5) * 30,
+    ...(type === 'categorize' ? { categories: ['yes', 'no'] } : {}) });
+  render();
+}
+
+function field(node, key, el, parse) {
+  el.value = Array.isArray(node[key]) ? node[key].join(', ') : (node[key] ?? '');
+  el.addEventListener('input', () => { node[key] = parse ? parse(el.value) : el.value; });
+  return el;
+}
+
+function make(tag, props, ...kids) {
+  const el = Object.assign(document.createElement(tag), props || {});
+  kids.forEach(k => el.append(k));
+  return el;
+}
+
+function render(results) {
+  world.querySelectorAll('.node').forEach(el => el.remove());
+  for (const node of dag.nodes) {
+    const el = make('div', { className: 'node ' + node.type });
+    el.dataset.id = node.id;
+    el.style.left = node.x + 'px'; el.style.top = node.y + 'px';
+    const head = make('div', { className: 'head' }, make('span', { textContent: node.type }),
+      field(node, 'name', make('input', { title: 'name: a-z, 0-9, _' })),
+      make('button', { className: 'x', textContent: '✕', title: 'Delete box', onclick: () => {
+        dag.nodes = dag.nodes.filter(n => n !== node);
+        dag.edges = dag.edges.filter(e => e.source !== node.id && e.target !== node.id);
+        render();
+      } }));
+    const model = make('select');
+    [...new Set([...models, node.model].filter(Boolean))].forEach(m => model.append(make('option', { value: m, textContent: m })));
+    const body = make('div', { className: 'body' }, field(node, 'model', model),
+      field(node, 'prompt', make('textarea', { placeholder: 'Prompt. Use {input} for upstream text, {transcript} for the original.' })));
+    if (node.type === 'categorize') {
+      const cats = field(node, 'categories', make('input', { className: 'cats', placeholder: 'yes, no' }),
+        v => v.split(',').map(s => s.trim()).filter(Boolean));
+      cats.addEventListener('change', () => {
+        dag.edges = dag.edges.filter(e => e.source !== node.id || node.categories.includes(e.branch));
+        render();
+      });
+      body.append(cats);
+    }
+    el.append(head, body, make('div', { className: 'port in', title: 'input' }));
+    const outs = make('div', { className: 'outs' });
+    for (const branch of (node.type === 'categorize' ? node.categories : [null])) {
+      const port = make('div', { className: 'port out', title: 'drag to another box' });
+      port.dataset.branch = branch ?? '';
+      port.addEventListener('mousedown', ev => startWire(ev, node, branch));
+      outs.append(make('div', null, ...(branch ? [make('label', { textContent: branch })] : []), port));
+    }
+    el.append(outs);
+    if (results) {
+      const has = node.name in results;
+      el.append(make('div', { className: 'result' + (has ? '' : ' skipped'), textContent: has ? results[node.name] : 'not reached' }));
+    }
+    head.addEventListener('mousedown', ev => startDrag(ev, node, el));
+    world.append(el);
+  }
+  drawWires();
+}
+
+function portPoint(nodeId, branch) {
+  const el = world.querySelector(`.node[data-id="${nodeId}"]`);
+  if (!el) return null;
+  const port = branch === undefined ? el.querySelector('.port.in')
+    : [...el.querySelectorAll('.port.out')].find(p => p.dataset.branch === (branch ?? ''));
+  if (!port) return null;
+  const a = port.getBoundingClientRect(), b = world.getBoundingClientRect();
+  return [a.left - b.left + 7, a.top - b.top + 7];
+}
+
+function curve([x1, y1], [x2, y2]) {
+  const bend = Math.max(40, Math.abs(x2 - x1) / 2);
+  return `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`;
+}
+
+function drawWires(temp) {
+  wires.innerHTML = '';
+  for (const edge of dag.edges) {
+    const from = portPoint(edge.source, edge.branch ?? null), to = portPoint(edge.target);
+    if (!from || !to) continue;
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', curve(from, to));
+    path.addEventListener('click', () => { dag.edges = dag.edges.filter(e => e !== edge); drawWires(); });
+    path.append(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'title'), { textContent: 'Click to remove' }));
+    wires.append(path);
+  }
+  if (temp) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', curve(...temp)); path.style.strokeDasharray = '5 4'; path.style.pointerEvents = 'none';
+    wires.append(path);
+  }
+}
+
+function startDrag(ev, node, el) {
+  if (ev.target.tagName === 'INPUT' || ev.target.tagName === 'BUTTON') return;
+  const dx = ev.clientX - node.x, dy = ev.clientY - node.y;
+  const move = e => { node.x = Math.max(0, e.clientX - dx); node.y = Math.max(0, e.clientY - dy); el.style.left = node.x + 'px'; el.style.top = node.y + 'px'; drawWires(); };
+  const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+  ev.preventDefault();
+}
+
+function startWire(ev, node, branch) {
+  ev.preventDefault(); ev.stopPropagation();
+  const from = portPoint(node.id, branch), box = () => world.getBoundingClientRect();
+  const under = e => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.closest('.node'); };
+  const move = e => {
+    world.querySelectorAll('.node.target').forEach(n => n.classList.remove('target'));
+    const hit = under(e); if (hit && hit.dataset.id !== node.id) hit.classList.add('target');
+    drawWires([from, [e.clientX - box().left, e.clientY - box().top]]);
+  };
+  const up = e => {
+    removeEventListener('mousemove', move); removeEventListener('mouseup', up);
+    world.querySelectorAll('.node.target').forEach(n => n.classList.remove('target'));
+    const hit = under(e);
+    if (hit && hit.dataset.id !== node.id && !dag.edges.some(x => x.source === node.id && x.target === hit.dataset.id && (x.branch ?? null) === branch))
+      dag.edges.push({ source: node.id, target: hit.dataset.id, ...(branch ? { branch } : {}) });
+    drawWires();
+  };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+}
+
+// ---- DAG list / load / save ----
+function readHeader() { dag.id = $('dagId').value.trim(); dag.name = $('dagName').value.trim() || dag.id; return dag; }
+
+function show(loaded, owner) {
+  dag = loaded; currentOwner = owner;
+  $('dagId').value = dag.id; $('dagName').value = dag.name || '';
+  const foreign = owner && owner !== me.oid;
+  $('ownerNote').textContent = foreign ? 'Read-only: this DAG belongs to someone else. Save makes your own copy.' : '';
+  $('output').textContent = ''; $('status').textContent = '';
+  render(); refreshList();
+}
+
+const refreshList = guard(async () => {
+  const list = await api('GET', '/api/dags'), el = $('dagList');
+  el.innerHTML = '';
+  let group = null;
+  for (const item of list) {
+    const title = item.mine ? 'My DAGs' : item.owner_name;
+    if (title !== group) { el.append(make('h4', { textContent: title })); group = title; }
+    const row = make('div', { className: 'dag' + (item.owner === currentOwner && item.id === dag.id ? ' on' : '') }, make('span', { textContent: item.id }));
+    if (item.deployed) row.append(make('span', {
+      className: 'pill' + (item.deployed.status === 'failed' ? ' bad' : item.deployed.status === 'building' ? ' busy' : ''),
+      textContent: item.deployed.status === 'deployed' ? 'v' + item.deployed.version : item.deployed.status }));
+    row.onclick = guard(async () => show(await api('GET', `/api/dags/${item.owner}/${item.id}`), item.owner));
+    el.append(row);
+  }
+});
+
+$('new').onclick = () => show(blank(), null);
+$('addPrompt').onclick = () => addNode('prompt');
+$('addCat').onclick = () => addNode('categorize');
+
+$('save').onclick = guard(async () => {
+  readHeader();
+  if (!dag.id) throw new Error('Give the DAG an id first (top left).');
+  await api('PUT', '/api/dags/' + dag.id, dag);
+  currentOwner = me.oid; $('ownerNote').textContent = '';
+  banner('Saved'); refreshList();
+});
+
+$('code').onclick = guard(async () => {
+  $('codeText').textContent = (await api('POST', '/api/codegen', readHeader())).code;
+  $('codeDialog').showModal();
+});
+
+$('sample').onclick = guard(async () => {
+  const samples = await api('GET', '/api/samples?n=10');
+  if (!samples.length) throw new Error('No sample transcripts available.');
+  $('transcript').value = samples[sampleIndex++ % samples.length].transcript;
+});
+
+$('run').onclick = guard(async () => {
+  $('status').textContent = 'running…'; $('output').textContent = '';
+  try {
+    const result = await api('POST', '/api/test-run', { dag: readHeader(), transcript: $('transcript').value });
+    $('status').textContent = `done in ${result.seconds}s`;
+    $('output').textContent = 'FINAL\n' + JSON.stringify(result.final, null, 2);
+    render(result.outputs);
+  } catch (err) { $('status').textContent = 'failed'; throw err; }
+});
+
+$('deploy').onclick = guard(async () => {
+  readHeader();
+  if (currentOwner && currentOwner !== me.oid) throw new Error('This DAG belongs to someone else. Save your own copy first.');
+  await api('PUT', '/api/dags/' + dag.id, dag);
+  currentOwner = me.oid;
+  const record = await api('POST', `/api/dags/${dag.id}/deploy`, dag);
+  $('status').textContent = `deploy v${record.version}: ${record.step}`;
+  clearInterval(pollTimer);
+  const id = dag.id;
+  pollTimer = setInterval(guard(async () => {
+    const now = await api('GET', `/api/dags/${me.oid}/${id}/deployment`);
+    $('status').textContent = `deploy v${now.version}: ${now.status} (${now.step})`;
+    if (now.status !== 'building') {
+      clearInterval(pollTimer); refreshList();
+      $('output').textContent = now.status === 'deployed' ? `Deployed v${now.version}\nimage: ${now.image}\ngraphs in image: ${now.graphs_in_image}` : `Deploy failed\n${now.error}`;
+    }
+  }), 3000);
+  refreshList();
+});
+
+$('stage').addEventListener('scroll', () => drawWires());
+
+guard(async () => {
+  const info = await api('GET', '/api/me');
+  me = info.user; models = info.models;
+  $('who').textContent = `${me.name} · ${info.mode}${info.llm === 'fake' ? ' · FAKE MODEL' : ''}`;
+  refreshList();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+{"id": "t-0001", "transcript": "Agent: Thanks for calling, how can I help? Customer: My order arrived two weeks late and nobody called me back. I'm really frustrated. Agent: I'm sorry about that, let me look into it right away. pick:yes"}
+{"id": "t-0002", "transcript": "Agent: Good morning! Customer: Hi, I just wanted to say the pickup yesterday was quick and the staff were lovely. Agent: That's great to hear, thank you! pick:no"}
+{"id": "t-0003", "transcript": "Agent: How can I help? Customer: I'd like to change my appointment to Friday. Agent: Done, you're booked for Friday at 10. Customer: Perfect, thanks. pick:no"}

@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LangGraph Canvas 设计文档</title>
+<style>
+  :root { --ink:#0f172a; --muted:#475569; --line:#e2e8f0; --blue:#1d4ed8; --green:#047857; --amber:#b45309; --red:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; color:var(--ink); background:#fff; font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif; }
+  main { max-width:1120px; margin:0 auto; padding:40px 28px 80px; }
+  h1 { font-size:30px; margin:0 0 6px; }
+  h2 { font-size:22px; margin:52px 0 14px; padding-top:18px; border-top:2px solid var(--ink); }
+  h3 { font-size:17px; margin:30px 0 10px; }
+  p { margin:10px 0; }
+  .meta { color:var(--muted); font-size:13px; }
+  table { border-collapse:collapse; width:100%; margin:14px 0; font-size:13.5px; }
+  th, td { border:1px solid var(--line); padding:8px 10px; vertical-align:top; text-align:left; }
+  th { background:#f1f5f9; font-weight:600; }
+  th:first-child, td:first-child { min-width:8em; }
+  code { font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; background:#f1f5f9; padding:1px 5px; border-radius:4px; }
+  pre { background:#0f172a; color:#e2e8f0; padding:14px 16px; border-radius:8px; overflow-x:auto; font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; }
+  pre code { background:none; padding:0; color:inherit; font:inherit; }
+  figure { margin:18px 0; padding:14px; border:1px solid var(--line); border-radius:10px; background:#fff; overflow-x:auto; }
+  figure svg { display:block; width:100%; min-width:860px; height:auto; }
+  figcaption { color:var(--muted); font-size:13px; margin-top:8px; }
+  .box { border-left:4px solid var(--blue); background:#eff6ff; padding:10px 14px; border-radius:0 8px 8px 0; margin:14px 0; }
+  .box.warn { border-color:var(--amber); background:#fffbeb; }
+  .box.risk { border-color:var(--red); background:#fef2f2; }
+  .box.ok { border-color:var(--green); background:#ecfdf5; }
+  .box b:first-child { display:block; margin-bottom:2px; }
+  .toc { columns:2; font-size:14px; padding-left:20px; }
+  .tag { display:inline-block; font-size:11.5px; font-weight:600; padding:1px 8px; border-radius:10px; background:#e2e8f0; white-space:nowrap; }
+  .tag.b { background:#dbeafe; color:var(--blue); } .tag.g { background:#d1fae5; color:var(--green); } .tag.a { background:#fef3c7; color:var(--amber); } .tag.r { background:#fee2e2; color:var(--red); }
+  .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  @media print {
+    @page { size:A4; margin:12mm; }
+    body { font-size:11.5px; }
+    main { max-width:none; padding:0; }
+    h2 { break-after:avoid; margin-top:26px; }
+    h3 { break-after:avoid; }
+    figure, table, pre, .box { break-inside:avoid; }
+    figure { overflow:visible; }
+    figure svg { min-width:0; }
+    table { font-size:10.5px; }
+    pre { font-size:9.5px; white-space:pre-wrap; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<h1>LangGraph Canvas 设计文档</h1>
+<p class="meta">版本 0.1 · 2026-12-21 · 状态：等你 review · 参照项目：html-upload-kmx（daplatform-html-host）</p>
+
+<p>一句话：analyst 用 SSO 登录一个 Web App，在画布上用 Prompt Box 和 Categorize Box 连出一张 DAG，平台把它自动变成 LangGraph 代码；可以当场 Test Run，点 Deploy 之后每天早上 8 点自动处理 Cosmos DB 里新增的 voice transcript，输出结构化的 insight，全程往 LangSmith 写 trace。</p>
+
+<ol class="toc">
+  <li>结论和需要你拍板的事</li>
+  <li>Azure 架构图</li>
+  <li>业务流程</li>
+  <li>身份管理</li>
+  <li>Hosting 方案</li>
+  <li>每天 5,000 条 transcript 的 TPM 估算</li>
+  <li>上次踩的坑，这次怎么避开</li>
+  <li>POC 现状和下一步</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2>1. 结论和需要你拍板的事</h2>
+
+<table>
+  <tr><th>问题</th><th>我的决定</th><th>原因</th></tr>
+  <tr>
+    <td>身份怎么做</td>
+    <td>读写 DAG 全部用<b>用户自己的身份</b>访问 Storage（OBO）。代码里不读 <code>groups</code> claim，不调 Graph 查组。</td>
+    <td>上次 200 多个组的人 token 里放不下组，代码只好自己去 Graph 查，前后试了 4 个 endpoint。这次代码根本不需要知道用户在哪些组，授权交给 Entra 和 Storage 自己判断。</td>
+  </tr>
+  <tr>
+    <td>Container 还是 subfolder</td>
+    <td><b>一个 container，每人一个目录</b>，用 ADLS Gen2 的目录 owner 控制写权限。没有采用“每人一个 container + 新建时配 role assignment”。</td>
+    <td>每来一个新用户就要新建两条 role assignment，而上次在 prod 里部署账号根本没有 <code>roleAssignments/write</code>，每次都要找 cloud team；新 role 还有几分钟的传播延迟。目录 owner 立即生效，运行时不需要任何授权动作。</td>
+  </tr>
+  <tr>
+    <td>App setting 里的组配置 JSON</td>
+    <td>没有了。</td>
+    <td>“谁能进 App”由 Enterprise Application 的 assignment 决定；“谁能读”是一条固定的 RBAC；“谁能写”是目录 owner。三样都不在 app settings 里。</td>
+  </tr>
+  <tr>
+    <td>没人在场的时候用谁的身份</td>
+    <td>每天 8 点的 Job、调 Foundry 模型、build image：用 <b>Managed Identity</b>。</td>
+    <td>OBO 必须有一个登录着的用户。定时任务没有用户，所以这部分只能是 workload identity。你也明确要求了 App Service 用 Managed Identity 连 Foundry。</td>
+  </tr>
+  <tr>
+    <td>POC 的 Deploy</td>
+    <td>照你说的做：生成代码 → ACR build 一个<b>所有人共用的 image</b> → Container App Job 和 App 换到新 image。不处理并发。</td>
+    <td>你的明确要求；同时这条链路能最早暴露 ACR 和 Container Apps 的权限问题。</td>
+  </tr>
+  <tr>
+    <td>20 个 DAG 怎么 scale</td>
+    <td>我<b>不建议</b>每个 DAG 一个 image，也不建议继续“谁 Deploy 就重 build 共用 image”。建议 image 里只装运行时，graph 当作数据从 Blob 读。</td>
+    <td>所有 DAG 的代码都是同一个模板生成的，依赖完全一样，20 个 image 只差一个几 KB 的文件。并发 Deploy 的冲突，根源就是“analyst 的操作触发了 build 共用 image”，把这一步拿掉，冲突就不存在了。</td>
+  </tr>
+  <tr>
+    <td>Web App 怎么部署</td>
+    <td>用 container（image 放 ACR），不用 Oryx build。</td>
+    <td>上次 Oryx build 显示成功但运行时缺依赖，prod 两次 503。这次 Web App 要装 LangGraph 一整套依赖，更重，风险更大；反正已经有 ACR 了。</td>
+  </tr>
+  <tr>
+    <td>每天 5,000 条</td>
+    <td>瓶颈是 Foundry 的 TPM 配额，不是 container 的算力。Job 按 TPM 预算限速，交互和批量分开两个 deployment。</td>
+    <td>单个 DAG 一天约 5,000 万 token；20 个 DAG 都处理全量就是 10 亿 token。算法和假设在第 6 节。</td>
+  </tr>
+</table>
+
+<div class="box warn">
+<b>需要你拍板的四件事</b>
+<ol>
+  <li><b>Hosting 的下一步</b>：POC 之后是否接受“image 只装运行时，graph 从 Blob 读”。如果你坚持每次 Deploy 都要产出一个包含代码的 image（比如出于审计要求），第 5 节写了那条路要补什么。</li>
+  <li><b>LangSmith 用 SaaS 还是 self-hosted</b>：trace 会把 prompt 和 transcript 原文发到 LangSmith。transcript 里有客户的通话内容，这个需要你或者 security 确认能不能出公司网络。</li>
+  <li><b>存储方案</b>：我用了 ADLS Gen2 目录 owner，而不是你给的 baseline（每人一个 container + role assignment）。第 4 节有三个方案的对比。</li>
+  <li><b>建在哪</b>：哪个 subscription、resource group 叫什么、谁去找 cloud team 做第 4 节那张一次性授权清单。</li>
+</ol>
+</div>
+
+<div class="box risk">
+<b>我还没验证的事</b>
+所有 Azure 侧的代码都没有在真实租户里跑过，因为 deploy 需要你发话。本地验证过的只有：画布、DAG 校验、代码生成、用假模型跑图、Deploy 的打包逻辑、批处理的水位逻辑。下面四件事只有在真实租户里才能确认，我建议在写更多代码之前先花半天验证：
+<ol>
+  <li>EasyAuth 的 token 加上 FIC 断言，能不能通过 OBO 换到 Storage 的 token。</li>
+  <li>公司那条“浏览器必须是合规设备”的 Conditional Access 策略，会不会挡住 OBO 这次换 token。上次 Power BI 的 delegated token 就在这类问题上反复过。</li>
+  <li>组超过 200 个的账号：通过组拿到的 Blob Data Reader 能不能正常读，作为目录 owner 能不能正常写。</li>
+  <li>Web App 的 Managed Identity 做 ACR build 和更新 Container App 所需的 role 是否足够。</li>
+</ol>
+</div>
+
+<!-- ============================================================ -->
+<h2>2. Azure 架构图</h2>
+
+<figure>
+<svg viewBox="0 0 1180 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Azure 架构图" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="250" y="16" width="715" height="690" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="6 4"/><text x="262" y="37" font-size="13" fill="#475569" text-anchor="start" font-weight="600">Resource Group（新建，独立于 html-upload 的资源）</text><rect x="20" y="44" width="205" height="118" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.2"/><text x="32" y="65" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Microsoft Entra ID</text><text x="32" y="85" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">App registration（FIC，无 secret）</text><text x="32" y="102" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Enterprise App：Assignment</text><text x="32" y="119" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">required → analyst 组</text><text x="32" y="136" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">不发 groups claim</text><rect x="20" y="262" width="150" height="62" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><text x="32" y="283" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Analyst 浏览器</text><text x="32" y="303" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">画布 / Test Run / Deploy</text><rect x="280" y="226" width="262" height="196" rx="8" fill="#ffffff" stroke="#0f172a" stroke-width="1.2"/><text x="292" y="247" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">App Service · Web App（container）</text><rect x="292" y="258" width="238" height="26" rx="5" fill="#e0e7ff"/><text x="411" y="276" font-size="11.5" fill="#3730a3" text-anchor="middle" font-weight="600">EasyAuth（SSO + token store）</text><text x="296" y="308" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">FastAPI：画布 UI、DAG 读写 API</text><text x="296" y="328" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">代码生成：DAG JSON → graph.py</text><text x="296" y="348" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Test Run：进程内跑生成的代码</text><text x="296" y="368" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Deploy 编排：发布 → build → 更新</text><text x="296" y="408" font-size="10.5" fill="#64748b" text-anchor="start" font-weight="400">身份：easyauth-uai + web-uai</text><rect x="640" y="50" width="300" height="122" rx="8" fill="#ecfeff" stroke="#0891b2" stroke-width="1.2"/><text x="652" y="71" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Storage · ADLS Gen2（一个 container）</text><text x="652" y="91" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">dags/&lt;用户 object id&gt;/&lt;dag&gt;/</text><text x="652" y="108" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">  dag.json（画布存的图）</text><text x="652" y="125" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">  deployed/v0003/graph.py（生成的代码）</text><text x="652" y="142" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">  deployment.json（当前部署到哪一版）</text><rect x="640" y="196" width="300" height="64" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.2"/><text x="652" y="217" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Azure AI Foundry · 模型 deployment</text><text x="652" y="237" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">交互（Test Run）和批量各用一个 deployment</text><rect x="640" y="284" width="300" height="64" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="652" y="305" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Container Registry（ACR）</text><text x="652" y="325" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">lgc：平台 image　lgc-graphs：平台 + 所有 graph</text><rect x="640" y="388" width="300" height="156" rx="8" fill="#faf5ff" stroke="#9333ea" stroke-width="1.2"/><text x="652" y="409" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Container Apps Environment</text><rect x="654" y="418" width="272" height="54" rx="8" fill="#ffffff" stroke="#c084fc" stroke-width="1.2"/><text x="666" y="439" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Job lgc-batch（cron，每天 8:00）</text><text x="666" y="459" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">读新 transcript → 跑每个已部署的 DAG</text><rect x="654" y="480" width="272" height="54" rx="8" fill="#ffffff" stroke="#c084fc" stroke-width="1.2"/><text x="666" y="501" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">App lgc-api（HTTP，可缩到 0）</text><text x="666" y="521" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">POST /graphs/{owner}/{dag}/invoke</text><rect x="640" y="584" width="300" height="96" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.2"/><text x="652" y="605" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Cosmos DB</text><text x="652" y="625" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">transcripts：每天约 5,000 条（数据源）</text><text x="652" y="642" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">insights：每条 transcript × 每个 DAG 的结果</text><text x="652" y="659" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">state：每个 DAG 处理到哪里的水位</text><rect x="280" y="482" width="262" height="58" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><text x="292" y="503" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Key Vault</text><text x="292" y="523" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">LangSmith API key（唯一的 secret）</text><rect x="280" y="566" width="262" height="58" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><text x="292" y="587" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Log Analytics</text><text x="292" y="607" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Web App / Job 的 stdout 结构化日志</text><rect x="1000" y="430" width="160" height="64" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.2"/><text x="1012" y="451" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">LangSmith</text><text x="1012" y="471" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">每次运行一条 trace</text><polyline points="170,293 280,293" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="201.4" y="273" width="47.1" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="225" y="286" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">① SSO</text><polyline points="95,262 95,162" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)" marker-start="url(#a64748b)"/><rect x="78.5" y="203" width="33.0" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="95" y="216" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">登录</text><polyline points="225,120 330,226" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)" stroke-dasharray="5 4"/><rect x="257.2" y="155" width="85.5" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="300" y="168" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">OBO 换 token</text><polyline points="542,262 640,120" fill="none" stroke="#1d4ed8" stroke-width="2.2" marker-end="url(#a1d4ed8)"/><rect x="535.5" y="165" width="96.9" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="584" y="178" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">② 用户身份读写</text><polyline points="542,300 640,232" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="556.5" y="243" width="79.1" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="596" y="256" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">③ Test Run</text><polyline points="542,338 640,318" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="562.0" y="305" width="59.9" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="592" y="318" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">④ build</text><polyline points="542,380 640,440" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="551.1" y="387" width="77.8" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="590" y="400" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">⑤ 换 image</text><polyline points="790,348 790,388" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="808.2" y="360" width="35.6" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="826" y="373" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">pull</text><polyline points="790,544 790,584" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)" marker-start="url(#a047857)"/><rect x="807.0" y="556" width="105.9" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="860" y="569" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">⑥ 读 / 写（MI）</text><polyline points="926,436 952,436 952,228 940,228" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="958.8" y="317" width="62.4" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="990" y="330" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">⑦ 调模型</text><polyline points="926,456 1000,456" fill="none" stroke="#b45309" stroke-width="1.6" marker-end="url(#ab45309)"/><rect x="942.0" y="407" width="59.9" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="972" y="420" font-size="11.5" fill="#b45309" text-anchor="middle" font-weight="600">⑧ trace</text><polyline points="411,482 411,422" fill="none" stroke="#b45309" stroke-width="1.6" marker-end="url(#ab45309)" stroke-dasharray="5 4"/><polyline points="542,510 598,510 598,462 654,462" fill="none" stroke="#b45309" stroke-width="1.6" marker-end="url(#ab45309)" stroke-dasharray="5 4"/><rect x="572.5" y="515" width="47.1" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="596" y="528" font-size="11.5" fill="#b45309" text-anchor="middle" font-weight="600">取 key</text><text x="20" y="560" font-size="12" fill="#0f172a" text-anchor="start" font-weight="600">线的颜色 = 用的是谁的身份</text><line x1="20" y1="580" x2="54" y2="580" stroke="#1d4ed8" stroke-width="2.4"/><text x="64" y="584" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">用户本人（OBO）</text><line x1="20" y1="602" x2="54" y2="602" stroke="#047857" stroke-width="2.4"/><text x="64" y="606" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Managed Identity</text><line x1="20" y1="624" x2="54" y2="624" stroke="#b45309" stroke-width="2.4"/><text x="64" y="628" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">LangSmith key（Key Vault）</text><line x1="20" y1="646" x2="54" y2="646" stroke="#64748b" stroke-width="2.4"/><text x="64" y="650" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">平台行为 / 登录</text></svg>
+<figcaption>线的颜色表示这一跳用的是谁的身份。蓝色是登录用户本人，绿色是 Managed Identity。</figcaption>
+</figure>
+
+<table>
+  <tr><th>组件</th><th>做什么</th><th>POC 配置</th><th>说明</th></tr>
+  <tr><td>App Service（Web App）</td><td>前端 hosting；DAG 读写 API；代码生成；Test Run；编排 Deploy</td><td>Linux，B1，container，alwaysOn</td><td>和 html-upload 一样用 EasyAuth + FIC，没有 client secret</td></tr>
+  <tr><td>Storage（ADLS Gen2）</td><td>存 DAG JSON、生成的 LangGraph 代码、部署记录</td><td>StorageV2，开启 hierarchical namespace，一个 container</td><td>禁用 account key 和 public access</td></tr>
+  <tr><td>Azure AI Foundry</td><td>模型</td><td>两个 deployment：交互用、批量用</td><td>分开是为了批量跑的时候 Test Run 不被限流</td></tr>
+  <tr><td>Container Registry</td><td>放 image</td><td>Basic</td><td><code>lgc</code> 是平台 image（Web App 和运行时共用一个）；<code>lgc-graphs</code> 是在它上面加了所有 graph 的 image</td></tr>
+  <tr><td>Container Apps Environment</td><td>后端</td><td>Consumption</td><td>Job <code>lgc-batch</code> 跑每日批处理；App <code>lgc-api</code> 提供 HTTP 调用，没有请求时缩到 0</td></tr>
+  <tr><td>Cosmos DB</td><td>transcript 数据源；insight 结果；水位</td><td>Serverless，NoSQL API</td><td>三个 container：<code>transcripts</code>、<code>insights</code>、<code>state</code>。Test Run 取样本也从这里读</td></tr>
+  <tr><td>Key Vault</td><td>LangSmith API key</td><td>Standard，RBAC 模式</td><td>整个系统唯一的 secret，因为 LangSmith 不支持 Entra 登录</td></tr>
+  <tr><td>Log Analytics</td><td>日志</td><td>—</td><td>Web App 和 Job 把结构化的单行日志打到 stdout，由 diagnostic setting 送过来，不经过 App Insights 采样</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2>3. 业务流程</h2>
+
+<figure><svg viewBox="0 0 1100 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="业务流程四个阶段" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="20" y="20" width="244" height="150" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.2"/><text x="32" y="41" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">1 画图</text><text x="32" y="61" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">拖 Prompt Box / Categorize Box</text><text x="32" y="78" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">连线：并行、分流</text><text x="32" y="95" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Save → dag.json 存到自己目录</text><text x="32" y="112" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">别人的 DAG：只读打开</text><polyline points="264,95 292,95" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="292" y="20" width="244" height="150" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.2"/><text x="304" y="41" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">2 Test Run</text><text x="304" y="61" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">粘贴 transcript，或取几条样本</text><text x="304" y="78" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">当场生成代码并在 Web App 里跑</text><text x="304" y="95" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">逐个 Box 显示输出</text><text x="304" y="112" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">LangSmith 里有 trace</text><polyline points="536,95 564,95" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="564" y="20" width="244" height="150" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="576" y="41" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">3 Deploy</text><text x="576" y="61" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">生成 graph.py，存成不可变的一版</text><text x="576" y="78" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">ACR build 新 image</text><text x="576" y="95" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Job 和 API App 换到新 image</text><text x="576" y="112" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">画布上显示每一步的状态</text><polyline points="808,95 836,95" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="836" y="20" width="244" height="150" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.2"/><text x="848" y="41" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">4 每天 8:00</text><text x="848" y="61" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Job 启动，逐个已部署的 DAG</text><text x="848" y="78" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">读 Cosmos 里新增的 transcript</text><text x="848" y="95" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">跑图，结果写回 insights</text><text x="848" y="112" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">推进水位，下次只处理新的</text><rect x="20" y="190" width="516" height="44" rx="8" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.2"/><text x="32" y="211" font-size="13" fill="#1d4ed8" text-anchor="start" font-weight="600">有人在场：用户自己的身份读写 Storage（OBO）</text><rect x="564" y="190" width="516" height="44" rx="8" fill="#ecfdf5" stroke="#047857" stroke-width="1.2"/><text x="576" y="211" font-size="13" fill="#047857" text-anchor="start" font-weight="600">没人在场：Job 的 Managed Identity</text><rect x="548" y="190" width="6" height="44" fill="#ffffff"/></svg></figure>
+
+<h3>两类 Box 的规则</h3>
+<table>
+  <tr><th></th><th>Prompt Box</th><th>Categorize Box</th></tr>
+  <tr><td>要填什么</td><td>名字、用哪个模型、system prompt（可选）、prompt、temperature</td><td>名字、用哪个模型、prompt、一组 category（比如 yes / no）</td></tr>
+  <tr><td>收到的输入</td><td colspan="2">前面没有连任何 Box：输入就是 transcript。前面连了一个 Box：输入是那个 Box 交下来的文本。前面连了多个 Box：把它们交下来的文本拼在一起，每段带上来源 Box 的名字。</td></tr>
+  <tr><td>自己的输出</td><td>模型的回复</td><td>选中的 category。用 structured output 把模型的回答限制在你列出的 category 里，同时让它给一句理由</td></tr>
+  <tr><td>交给后面的 Box 什么</td><td>自己的回复</td><td>自己收到的输入，原样往下传。它只负责分流，像 if / else</td></tr>
+  <tr><td>往后怎么连</td><td>可以同时连 5 个、10 个 Box，它们并行执行</td><td>每个 category 一个出口。某个 category 后面没连东西，走到这个 category 就结束</td></tr>
+  <tr><td>后面没连任何 Box</td><td colspan="2">这个 Box 的输出就是最终结果的一个字段。一张 DAG 可以有多个这样的 Box，合起来就是一条 transcript 的一组 feature。</td></tr>
+</table>
+<p>prompt 里可以写 <code>{input}</code>（上游交下来的文本）和 <code>{transcript}</code>（原始 transcript，任何位置的 Box 都能用）。两个都没写的话，输入会自动接在 prompt 后面。</p>
+<p><b>多个 Box 汇到一个 Box 时</b>：默认等所有上游都跑完再执行。如果上游里有 Categorize Box（意味着某些分支可能被跳过），就改成谁到了就执行，否则永远等不齐。POC 的已知限制：这种情况下如果两条分支长度不一样，汇合的 Box 可能执行两次。</p>
+<p><b>不同 DAG 认领不同 transcript</b>：把 DAG 的第一个 Box 做成 Categorize（“这通电话和退货有关吗”），no 的出口不连任何东西。不相关的 transcript 只花一次便宜的分类调用就结束了。</p>
+
+<h3>DAG JSON 和生成的代码</h3>
+<p>画布保存的就是下面这种 JSON。前端打开一张 DAG 时直接读它来还原画面。</p>
+<pre><code>{
+  "schema_version": 1,
+  "id": "service-quality",
+  "name": "Service quality",
+  "nodes": [
+    {"id": "n1", "type": "prompt", "name": "summary", "model": "gpt-4o-mini",
+     "prompt": "Summarise this call in three sentences.\n\n{input}", "x": 40, "y": 160},
+    {"id": "n4", "type": "categorize", "name": "is_complaint", "model": "gpt-4o-mini",
+     "prompt": "Based on these findings, is this call a complaint?\n\n{input}",
+     "categories": ["yes", "no"], "x": 760, "y": 160}
+  ],
+  "edges": [
+    {"source": "n1", "target": "n2"},
+    {"source": "n4", "target": "n5", "branch": "yes"}
+  ]
+}</code></pre>
+<p>下面是代码生成器对示例 DAG 的真实输出（节选）。每个 Box 变成一个函数，连线变成 <code>add_edge</code>，Categorize 变成 <code>add_conditional_edges</code>。用户在画布上输入的所有文字都以 Python 字符串字面量的形式嵌进去，不会被当成代码执行，这一点有测试覆盖。</p>
+<pre><code># ---- categorize box: is_complaint ----
+class Choice_is_complaint(BaseModel):
+    category: Literal[&#x27;yes&#x27;, &#x27;no&#x27;] = Field(description=&quot;The single best matching category.&quot;)
+    reason: str = Field(description=&quot;One short sentence explaining the choice.&quot;)
+
+
+async def node_is_complaint(state: State) -&gt; dict:
+    text = _input_for(state, [&#x27;sentiment&#x27;, &#x27;agent_politeness&#x27;])
+    messages = _messages(
+        &#x27;&#x27;,
+        &#x27;Based on these findings, is this call a complaint?\n\n{input}&#x27;,
+        text,
+        state[&quot;transcript&quot;],
+    )
+    llm = make_llm(&#x27;gpt-4o-mini&#x27;, 0).with_structured_output(Choice_is_complaint)
+    choice = await llm.ainvoke(messages)
+    # The category is the box&#x27;s output; what flows on down the chosen branch is
+    # the same text this box was given, like an if/else on the data.
+    return {&quot;outputs&quot;: {&#x27;is_complaint&#x27;: choice.category}, &quot;payloads&quot;: {&#x27;is_complaint&#x27;: text}}
+
+
+def route_is_complaint(state: State):
+    branches = {&#x27;yes&#x27;: [&#x27;escalation_note&#x27;], &#x27;no&#x27;: [&#x27;satisfaction&#x27;]}
+    return branches[state[&quot;outputs&quot;][&#x27;is_complaint&#x27;]] or END
+
+# ... 其余 Box 略 ...
+
+def build_graph():
+    g = StateGraph(State)
+    g.add_node(&#x27;summary&#x27;, node_summary)
+    g.add_node(&#x27;sentiment&#x27;, node_sentiment)
+    g.add_node(&#x27;agent_politeness&#x27;, node_agent_politeness)
+    g.add_node(&#x27;is_complaint&#x27;, node_is_complaint)
+    g.add_node(&#x27;escalation_note&#x27;, node_escalation_note)
+    g.add_node(&#x27;satisfaction&#x27;, node_satisfaction)
+    g.add_edge(START, &#x27;summary&#x27;)
+    g.add_edge(&#x27;summary&#x27;, &#x27;sentiment&#x27;)
+    g.add_edge(&#x27;summary&#x27;, &#x27;agent_politeness&#x27;)
+    # is_complaint waits for all of its upstream boxes
+    g.add_edge([&#x27;sentiment&#x27;, &#x27;agent_politeness&#x27;], &#x27;is_complaint&#x27;)
+    g.add_conditional_edges(&#x27;is_complaint&#x27;, route_is_complaint, [&#x27;escalation_note&#x27;, &#x27;satisfaction&#x27;, &#x27;__end__&#x27;])
+    g.add_edge(&#x27;escalation_note&#x27;, END)
+    g.add_edge(&#x27;satisfaction&#x27;, END)
+    return g.compile()</code></pre>
+<p>LangSmith：LangGraph 在环境变量 <code>LANGSMITH_TRACING=true</code> 和 <code>LANGSMITH_API_KEY</code> 存在时会自动把每次运行写成 trace。生成的代码给每条 trace 加上 DAG id、版本 hash、transcript id。因为你说 trace 是必须的，批处理 Job 启动时会检查这两个变量，缺了就直接失败退出，不会悄悄地不写 trace 跑完。</p>
+
+<h3>Test Run</h3>
+<p>用户在画布下方粘贴一段 transcript，或者点按钮从 Cosmos DB 取几条样本。Web App 用当前画布上的 DAG（不需要先保存）当场生成代码，在自己的进程里执行，用 Managed Identity 调 Foundry 的交互 deployment，把每个 Box 的输出返回给前端。Test Run 和部署后跑的是同一份生成代码，所以测试通过的东西部署后行为一致。</p>
+
+<h3>Deploy</h3>
+<figure><svg viewBox="0 0 1040 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Deploy 时序" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="14" y="76" width="1012" height="168" rx="8" fill="#eff6ff"/><text x="24" y="92" font-size="11.5" fill="#475569" text-anchor="start" font-weight="600">发布（用户身份）</text><rect x="14" y="244" width="1012" height="206" rx="8" fill="#ecfdf5"/><text x="24" y="260" font-size="11.5" fill="#475569" text-anchor="start" font-weight="600">打包和上线（Web App 的 Managed Identity，后台线程）</text><rect x="14" y="450" width="1012" height="38" rx="8" fill="#ffffff"/><text x="24" y="466" font-size="11.5" fill="#475569" text-anchor="start" font-weight="600"></text><line x1="90.0" y1="52" x2="90.0" y2="498" stroke="#cbd5e1" stroke-width="1.2"/><rect x="16.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#64748b" stroke-width="1.4"/><text x="90.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">浏览器</text><text x="90.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">analyst</text><line x1="305.0" y1="52" x2="305.0" y2="498" stroke="#cbd5e1" stroke-width="1.2"/><rect x="231.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#0f172a" stroke-width="1.4"/><text x="305.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Web App 代码</text><text x="305.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">FastAPI</text><line x1="520.0" y1="52" x2="520.0" y2="498" stroke="#cbd5e1" stroke-width="1.2"/><rect x="446.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#0891b2" stroke-width="1.4"/><text x="520.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Storage</text><text x="520.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">ADLS Gen2</text><line x1="735.0" y1="52" x2="735.0" y2="498" stroke="#cbd5e1" stroke-width="1.2"/><rect x="661.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#ea580c" stroke-width="1.4"/><text x="735.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">ACR</text><text x="735.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">quick build</text><line x1="950.0" y1="52" x2="950.0" y2="498" stroke="#cbd5e1" stroke-width="1.2"/><rect x="876.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#9333ea" stroke-width="1.4"/><text x="950.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Container Apps</text><text x="950.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">Job + App</text><polyline points="90.0,124 302.0,124" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="164.3" y="104" width="66.3" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="197.5" y="117" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">点 Deploy</text><polyline points="305.0,150 351.0,150 351.0,164 308.0,164" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="356.0" y="148" width="150.7" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="361.0" y="161" font-size="11.5" fill="#0f172a" text-anchor="start" font-weight="600">校验 DAG，生成 graph.py</text><polyline points="305.0,200 517.0,200" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)"/><rect x="238.5" y="180" width="347.9" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="193" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">写 deployed/v0004/{dag.json, graph.py, manifest.json}</text><polyline points="305.0,238 517.0,238" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)"/><rect x="290.4" y="218" width="244.2" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="231" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">写 deployment.json：status = building</text><polyline points="305.0,292 517.0,292" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)"/><rect x="292.4" y="272" width="240.1" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="285" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">读所有人当前部署的 graph.py（人人可读）</text><polyline points="305.0,330 732.0,330" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="346.8" y="310" width="346.5" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="520.0" y="323" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">上传 build context：FROM lgc:&lt;平台版本&gt; + COPY graphs/</text><polyline points="735.0,368 308.0,368" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)" stroke-dasharray="5 4"/><rect x="390.9" y="348" width="258.2" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="520.0" y="361" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">build 完成 → lgc-graphs:&lt;时间戳&gt;-&lt;hash&gt;</text><polyline points="305.0,406 947.0,406" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="477.9" y="386" width="299.1" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="627.5" y="399" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">Job 和 App 的 image 改成这个 tag（新 revision）</text><polyline points="305.0,444 517.0,444" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)"/><rect x="250.1" y="424" width="324.8" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="437" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">deployment.json：status = deployed，记下 image tag</text><polyline points="90.0,482 302.0,482" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)" stroke-dasharray="5 4"/><rect x="65.2" y="462" width="264.5" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="197.5" y="475" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">画布每 3 秒读一次 deployment.json 显示进度</text></svg></figure>
+<p>几个要点：</p>
+<ul>
+  <li>每次 Deploy 产生一个新版本目录（<code>deployed/v0004/</code>），写进去就不再改。<code>manifest.json</code> 里记了 DAG 的 sha256、生成时间、操作人。</li>
+  <li>“谁能 Deploy 这张 DAG”不需要单独判断：第一步就是用用户身份往这张 DAG 的目录里写文件，不是 owner 的话 Storage 直接返回 403，后面的 build 不会开始。</li>
+  <li>build 很快，因为 Dockerfile 只有两行：基于已经装好所有依赖的平台 image，再 COPY 一个 graphs 目录。不在 Deploy 时装依赖。</li>
+  <li>Deploy 的状态写在 Blob 的 <code>deployment.json</code> 里，不放在 Web App 的内存里。Web App 有多个 worker 进程，放内存的话前端轮询会打到不同进程，看到的状态不一致。</li>
+</ul>
+
+<h3>每天 8 点的批处理</h3>
+<figure><svg viewBox="0 0 1040 458" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="每日调度时序" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="14" y="152" width="1012" height="282" rx="8" fill="#faf5ff"/><text x="24" y="168" font-size="11.5" fill="#475569" text-anchor="start" font-weight="600">对每个已部署的 DAG 重复</text><line x1="90.0" y1="52" x2="90.0" y2="444" stroke="#cbd5e1" stroke-width="1.2"/><rect x="16.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#64748b" stroke-width="1.4"/><text x="90.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">cron 触发</text><text x="90.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">每天 8:00</text><line x1="305.0" y1="52" x2="305.0" y2="444" stroke="#cbd5e1" stroke-width="1.2"/><rect x="231.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#9333ea" stroke-width="1.4"/><text x="305.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Job lgc-batch</text><text x="305.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">image 里带着所有 graph</text><line x1="520.0" y1="52" x2="520.0" y2="444" stroke="#cbd5e1" stroke-width="1.2"/><rect x="446.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#ca8a04" stroke-width="1.4"/><text x="520.0" y="38" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Cosmos DB</text><line x1="735.0" y1="52" x2="735.0" y2="444" stroke="#cbd5e1" stroke-width="1.2"/><rect x="661.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#16a34a" stroke-width="1.4"/><text x="735.0" y="38" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Foundry 模型</text><line x1="950.0" y1="52" x2="950.0" y2="444" stroke="#cbd5e1" stroke-width="1.2"/><rect x="876.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#d97706" stroke-width="1.4"/><text x="950.0" y="38" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">LangSmith</text><polyline points="90.0,108 302.0,108" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="137.5" y="88" width="120.0" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="197.5" y="101" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">启动一次 execution</text><polyline points="305.0,134 351.0,134 351.0,148 308.0,148" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="356.0" y="132" width="206.9" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="361.0" y="145" font-size="11.5" fill="#0f172a" text-anchor="start" font-weight="600">检查 LangSmith 配置，缺了直接失败</text><polyline points="305.0,200 517.0,200" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="303.9" y="180" width="217.1" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="193" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">读水位（这个 DAG 上次处理到的 _ts）</text><polyline points="305.0,238 517.0,238" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="321.8" y="218" width="181.4" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="231" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">查 _ts 大于水位的 transcript</text><polyline points="305.0,276 732.0,276" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="382.6" y="256" width="274.7" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="520.0" y="269" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">按并发上限跑图；遇到 429 按 Retry-After 退避</text><polyline points="305.0,314 947.0,314" fill="none" stroke="#b45309" stroke-width="1.6" marker-end="url(#ab45309)"/><rect x="541.9" y="294" width="171.2" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="627.5" y="307" font-size="11.5" fill="#b45309" text-anchor="middle" font-weight="600">每条 transcript 一条 trace</text><polyline points="305.0,352 517.0,352" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="267.4" y="332" width="290.3" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="345" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">upsert insight，id = owner:dag:transcript_id</text><polyline points="305.0,390 517.0,390" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)"/><rect x="275.2" y="370" width="274.5" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="383" font-size="11.5" fill="#047857" text-anchor="middle" font-weight="600">全部成功才推进水位；有失败就停在第一条失败之前</text><rect x="235.0" y="409" width="570.0" height="26" rx="5" fill="#fef9c3" stroke="#eab308" stroke-width="1"/><text x="520.0" y="426" font-size="11.5" fill="#713f12" text-anchor="middle" font-weight="400">重跑是安全的：同一条 transcript 的结果会被覆盖，不会重复</text></svg></figure>
+<ul>
+  <li>新部署的 DAG 从部署那一刻开始处理新 transcript，不会回头把历史数据全跑一遍。需要回填的话以后加一个显式的开关。</li>
+  <li>Container Apps Job 的 cron 表达式按 UTC 算。美东早上 8 点在冬令时是 13:00 UTC，夏令时是 12:00 UTC。POC 先固定 13:00 UTC，夏天会变成 9 点跑；要严格 8 点就配两个 schedule 或者换成能设时区的触发方式。</li>
+  <li>transcript 文档里哪个字段是正文，是一个配置项（默认 <code>transcript</code>），等你给了样本数据再对齐。</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2>4. 身份管理</h2>
+
+<h3>原则：有人在场用人的身份，没人在场用 Managed Identity</h3>
+<table>
+  <tr><th>哪一跳</th><th>用谁的身份</th><th>靠什么授权</th></tr>
+  <tr><td>用户打开 Web App</td><td><span class="tag">Entra 登录</span></td><td>Enterprise Application 开启 Assignment required，只分配给 analyst 组。不在组里的人在 Entra 登录页就被拦下，请求到不了代码。</td></tr>
+  <tr><td>读任何人的 DAG</td><td><span class="tag b">用户本人（OBO）</span></td><td>一条 RBAC：Read 组 → Storage Blob Data Reader，范围是这个 container。</td></tr>
+  <tr><td>保存、删除、Deploy 自己的 DAG</td><td><span class="tag b">用户本人（OBO）</span></td><td>目录 owner 是用户自己的 object id。</td></tr>
+  <tr><td>用户第一次登录时建他的目录</td><td><span class="tag g">Web App 的 MI</span></td><td>Storage Blob Data Owner（范围：这个 container）。只有它能把目录的 owner 设成别人。</td></tr>
+  <tr><td>Test Run 调模型</td><td><span class="tag g">Web App 的 MI</span></td><td>Cognitive Services OpenAI User（范围：Foundry 资源）。</td></tr>
+  <tr><td>Test Run 取 transcript 样本</td><td><span class="tag g">Web App 的 MI</span></td><td>Cosmos DB 的 data reader（Cosmos 自己的数据面 role）。</td></tr>
+  <tr><td>build image、更新 Job 和 App</td><td><span class="tag g">Web App 的 MI</span></td><td>Container Registry Tasks Contributor（ACR）；Container Apps Contributor 和 Container Apps Jobs Contributor（范围：那一个 App 和那一个 Job）。</td></tr>
+  <tr><td>Job 拉 image</td><td><span class="tag g">Job 的 MI</span></td><td>AcrPull。</td></tr>
+  <tr><td>Job 读 transcript、写 insight、调模型</td><td><span class="tag g">Job 的 MI</span></td><td>Cosmos DB data contributor；Cognitive Services OpenAI User。</td></tr>
+  <tr><td>写 LangSmith trace</td><td><span class="tag a">API key</span></td><td>Key Vault Secrets User，通过 Key Vault reference 注入环境变量。</td></tr>
+</table>
+<p>一共三个 user-assigned identity：一个只给 EasyAuth 做 FIC（和上次一样单独隔离），一个是 Web App 干活用的，一个是 Job 用的。全部用 user-assigned 是因为上次重建 Function App 时 system-assigned identity 跟着消失，所有授权要重做。</p>
+
+<h3>为什么这次没有“200 个组”的问题</h3>
+<p>上次的问题链是这样的：Entra 的 token 最多放大约 200 个组，超过了就不放 → 代码要判断权限就必须自己去 Graph 查这个人在哪些组 → Managed Identity 需要 Graph 权限 → 不同 endpoint 要的权限不一样，新授的权限在不同实例的 token 里出现的时间还不一样 → 抖动的 403。</p>
+<p>这条链的起点是“代码需要知道用户在哪些组”。这次把三个授权问题都交给本来就该回答它的系统：</p>
+<table>
+  <tr><th>问题</th><th>上次谁回答</th><th>这次谁回答</th><th>跟组的数量有关吗</th></tr>
+  <tr><td>这个人能不能进 App</td><td>代码比对 group id</td><td>Entra，在登录时</td><td>无关。Entra 自己查成员关系，不看 token 里的 groups。</td></tr>
+  <tr><td>这个人能不能读这个 DAG</td><td>代码比对 reader group</td><td>Storage 的 RBAC</td><td>组多的人，Azure 的 RBAC 会自己去查成员关系。这是 Azure 所有资源通用的机制，但我要求用一个超过 200 组的真实账号验证后才算数。</td></tr>
+  <tr><td>这个人能不能改这个 DAG</td><td>代码比对 contributor group</td><td>Storage 的目录 ACL</td><td>完全无关。比的是 token 里的 object id 和目录 owner，一个组都不涉及。</td></tr>
+</table>
+<p>代码里唯一和身份有关的逻辑是从 EasyAuth 的 header 里读出用户的 object id 和名字，用来拼目录路径和显示。前端会根据“这张 DAG 的 owner 是不是我”决定按钮文案，但那只是界面提示，真正的拦截在 Storage。App registration 这次不配置 <code>groupMembershipClaims</code>，token 里根本没有组。</p>
+
+<h3>OBO 的过程</h3>
+<figure><svg viewBox="0 0 1040 474" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="OBO 时序" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="14" y="76" width="1012" height="130" rx="8" fill="#f1f5f9"/><text x="24" y="92" font-size="11.5" fill="#475569" text-anchor="start" font-weight="600">登录（一次）</text><rect x="14" y="206" width="1012" height="244" rx="8" fill="#eff6ff"/><text x="24" y="222" font-size="11.5" fill="#475569" text-anchor="start" font-weight="600">每个读写 DAG 的请求</text><line x1="90.0" y1="52" x2="90.0" y2="460" stroke="#cbd5e1" stroke-width="1.2"/><rect x="16.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#64748b" stroke-width="1.4"/><text x="90.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">浏览器</text><text x="90.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">analyst</text><line x1="305.0" y1="52" x2="305.0" y2="460" stroke="#cbd5e1" stroke-width="1.2"/><rect x="231.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#6366f1" stroke-width="1.4"/><text x="305.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">EasyAuth</text><text x="305.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">App Service 前置</text><line x1="520.0" y1="52" x2="520.0" y2="460" stroke="#cbd5e1" stroke-width="1.2"/><rect x="446.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#0f172a" stroke-width="1.4"/><text x="520.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Web App 代码</text><text x="520.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">FastAPI</text><line x1="735.0" y1="52" x2="735.0" y2="460" stroke="#cbd5e1" stroke-width="1.2"/><rect x="661.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#6366f1" stroke-width="1.4"/><text x="735.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Entra ID</text><text x="735.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">token endpoint</text><line x1="950.0" y1="52" x2="950.0" y2="460" stroke="#cbd5e1" stroke-width="1.2"/><rect x="876.0" y="14" width="148" height="38" rx="7" fill="#f8fafc" stroke="#0891b2" stroke-width="1.4"/><text x="950.0" y="30" font-size="12" fill="#0f172a" text-anchor="middle" font-weight="600">Storage</text><text x="950.0" y="45" font-size="10.5" fill="#475569" text-anchor="middle" font-weight="400">ADLS Gen2</text><polyline points="90.0,124 302.0,124" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="142.0" y="104" width="111.0" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="197.5" y="117" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">GET /（没有会话）</text><polyline points="305.0,162 732.0,162" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="358.9" y="142" width="322.2" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="520.0" y="155" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">授权码登录，scope = api://&lt;app&gt;/user_impersonation</text><polyline points="735.0,200 308.0,200" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)" stroke-dasharray="5 4"/><rect x="383.2" y="180" width="273.6" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="520.0" y="193" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">access token（aud = 本 App）进 token store</text><polyline points="90.0,254 302.0,254" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="99.7" y="234" width="195.6" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="197.5" y="247" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">PUT /api/dags/service-quality</text><polyline points="305.0,292 517.0,292" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="294.9" y="272" width="235.2" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="412.5" y="285" font-size="11.5" fill="#64748b" text-anchor="middle" font-weight="600">转发，带 x-ms-token-aad-access-token</text><polyline points="520.0,330 732.0,330" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)"/><rect x="470.9" y="310" width="313.2" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="627.5" y="323" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">OBO：用户 token + FIC 断言 → 要 Storage 的 token</text><polyline points="735.0,368 523.0,368" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)" stroke-dasharray="5 4"/><rect x="523.4" y="348" width="208.2" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="627.5" y="361" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">Storage token（主体仍是这个用户）</text><polyline points="520.0,406 947.0,406" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)"/><rect x="594.4" y="386" width="281.3" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="735.0" y="399" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">写 dags/&lt;用户 oid&gt;/service-quality/dag.json</text><polyline points="950.0,444 523.0,444" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#a1d4ed8)" stroke-dasharray="5 4"/><rect x="584.2" y="424" width="301.6" height="18" rx="4" fill="#ffffff" opacity="0.94"/><text x="735.0" y="437" font-size="11.5" fill="#1d4ed8" text-anchor="middle" font-weight="600">Storage 自己判：是目录 owner → 201；不是 → 403</text></svg></figure>
+<ul>
+  <li>EasyAuth 登录时申请的 scope 是本 App 自己暴露的 <code>api://&lt;app id&gt;/user_impersonation</code>，所以 token store 里的 access token 的受众是本 App。这个 token 就是 OBO 的输入。</li>
+  <li>Web App 用 MSAL 向 Entra 换 token 时，证明“我是这个 App”的方式和 EasyAuth 一样：用那个专用的 user-assigned identity 签一个断言（FIC），没有 client secret。</li>
+  <li>换回来的 Storage token 主体仍然是用户本人，Storage 的访问日志里记的也是这个用户。</li>
+  <li>OBO 换 token 没法弹同意框，所以 App registration 对 Azure Storage 的 <code>user_impersonation</code> 权限需要管理员提前 consent。</li>
+  <li>备选：如果 OBO 加 FIC 在租户里走不通，可以让 EasyAuth 登录时直接申请 Storage 的 scope（上次 Power BI 就是这个做法），代码更少。代价是 token store 只能存一种受众的 token，以后想用用户身份访问第二个服务就不行了。</li>
+</ul>
+
+<h3>存储层级：三个方案的对比</h3>
+<table>
+  <tr><th></th><th>A　每人一个 container + role assignment（你给的 baseline）</th><th>B　一个 container，子目录，代码里判断路径</th><th>C　一个 container，子目录，ADLS Gen2 目录 owner（采用）</th></tr>
+  <tr><td>谁在拦“改别人的东西”</td><td>Storage（RBAC）</td><td>我们的代码</td><td>Storage（ACL）</td></tr>
+  <tr><td>来一个新用户要做什么</td><td>建 container，建两条 role assignment</td><td>什么都不用</td><td>建一个目录，设 owner</td></tr>
+  <tr><td>谁有权做这件事</td><td>需要 <code>roleAssignments/write</code>。上次 prod 的部署账号没有这个权限，要么每个新用户找一次 cloud team，要么给 Web App 一个能分配 role 的高权限身份</td><td>—</td><td>Web App 的 MI，Blob Data Owner，一次性授权</td></tr>
+  <tr><td>多久生效</td><td>role assignment 传播要几分钟，新用户第一次登录后可能要等</td><td>立即</td><td>立即</td></tr>
+  <tr><td>用户绕过 App 直接用 Storage Explorer</td><td>安全</td><td>不安全。OBO 要求用户对整个 container 有写权限，他可以直接改别人的文件</td><td>安全</td></tr>
+  <tr><td>符合“全部 OBO，不在代码里查身份”</td><td>符合</td><td>不符合</td><td>符合</td></tr>
+  <tr><td>代价</td><td>role assignment 数量随用户增长（每个 subscription 上限 4,000）</td><td>—</td><td>Storage account 必须开 hierarchical namespace，创建后不好改；不支持 blob versioning，所以版本用目录名来做</td></tr>
+</table>
+<figure><svg viewBox="0 0 1100 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="存储目录和权限" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="20" y="16" width="520" height="268" rx="8" fill="#ecfeff" stroke="#0891b2" stroke-width="1.2"/><text x="32" y="37" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">container  lgc（开启 hierarchical namespace）</text><text x="40" y="56" font-size="12" fill="#0f172a" text-anchor="start" font-weight="600">dags/</text><text x="66" y="80" font-size="12" fill="#1d4ed8" text-anchor="start" font-weight="600">&lt;Alice 的 object id&gt;/　　　　owner = Alice</text><text x="92" y="104" font-size="12" fill="#334155" text-anchor="start" font-weight="400">profile.json　　　　　　　显示名</text><text x="92" y="128" font-size="12" fill="#334155" text-anchor="start" font-weight="400">service-quality/</text><text x="118" y="152" font-size="12" fill="#334155" text-anchor="start" font-weight="400">dag.json　　　　　　　画布草稿</text><text x="118" y="176" font-size="12" fill="#334155" text-anchor="start" font-weight="400">deployment.json　　　　当前部署的版本和状态</text><text x="118" y="200" font-size="12" fill="#334155" text-anchor="start" font-weight="400">deployed/v0003/　　　　dag.json · graph.py · manifest.json</text><text x="66" y="224" font-size="12" fill="#1d4ed8" text-anchor="start" font-weight="600">&lt;Bob 的 object id&gt;/　　　　　owner = Bob</text><text x="92" y="248" font-size="12" fill="#334155" text-anchor="start" font-weight="400">…</text><rect x="580" y="16" width="500" height="76" rx="8" fill="#ffffff" stroke="#047857" stroke-width="1.2"/><text x="592" y="37" font-size="13" fill="#047857" text-anchor="start" font-weight="600">读：一条 RBAC，部署时配一次</text><text x="592" y="57" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Read 组 → Storage Blob Data Reader（范围：这个 container）</text><text x="592" y="74" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">所有 analyst 都能读所有人的目录</text><rect x="580" y="110" width="500" height="76" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.2"/><text x="592" y="131" font-size="13" fill="#1d4ed8" text-anchor="start" font-weight="600">写：目录的 owner，不涉及任何组</text><text x="592" y="151" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Storage 比对 token 里的 object id 和目录 owner</text><text x="592" y="168" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Alice 写 Bob 的目录 → Storage 直接返回 403</text><rect x="580" y="204" width="500" height="80" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><text x="592" y="225" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">建目录：用户第一次登录时做一次</text><text x="592" y="245" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Web App 的 Managed Identity 建 dags/&lt;oid&gt;/，把 owner 设成该用户</text><text x="592" y="262" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">这是代码里唯一一处不用用户身份碰 Storage 的地方</text></svg></figure>
+<p>目录的 ACL 细节：根目录和 <code>dags/</code> 给 other 只开执行位（可以穿过，不能列出也不能写）；每个用户目录是 <code>user::rwx, group::r-x, other::---</code>，owner 是用户的 object id。读权限不靠 ACL，靠那条 RBAC。</p>
+
+<h3>需要 cloud team 做的事：一次性，之后不再有</h3>
+<p>上次 Bicep 里声明了当前账号没权限创建的授权资源，导致 provision 反复失败。这次 Bicep 里所有 role assignment 都受一个开关控制，默认关闭，下面这张表就是交给 cloud team 的完整清单。表里的 role id 和 scope id 我在 2026-12-21 用 <code>az</code> 实际查过，不是凭记忆写的。</p>
+<table>
+  <tr><th>给谁</th><th>什么</th><th>id</th><th>范围</th></tr>
+  <tr><td>Read 组（analyst）</td><td>Storage Blob Data Reader</td><td><code>2a2b9908-6ea1-4ae2-8e65-a410df84e7d1</code></td><td>container</td></tr>
+  <tr><td>Web App 的 MI</td><td>Storage Blob Data Owner</td><td><code>b7e6dc6d-f1e8-4753-8033-0f276bb0955b</code></td><td>container</td></tr>
+  <tr><td>Web App 的 MI、Job 的 MI</td><td>Cognitive Services OpenAI User</td><td><code>5e0bd9bd-7b93-4f28-af87-19fc36ad61bd</code></td><td>Foundry 资源</td></tr>
+  <tr><td>Web App 的 MI</td><td>Container Registry Tasks Contributor</td><td><code>fb382eab-e894-4461-af04-94435c366c3f</code></td><td>ACR</td></tr>
+  <tr><td>Web App 的 MI</td><td>Container Apps Contributor、Container Apps Jobs Contributor</td><td><code>358470bc-b998-42bd-ab17-a7e34c199c0f</code>、<code>4e3d2b60-56ae-4dc6-a233-09c8e5a82e68</code></td><td>那一个 App、那一个 Job</td></tr>
+  <tr><td>Web App 的 MI、Job 的 MI</td><td>AcrPull</td><td><code>7f951dda-4ed3-4680-a7ca-43fe172d538d</code></td><td>ACR</td></tr>
+  <tr><td>Web App 的 MI、Job 的 MI</td><td>Key Vault Secrets User</td><td><code>4633458b-17de-408a-b874-0445c86b69e6</code></td><td>Key Vault</td></tr>
+  <tr><td>App registration</td><td>Azure Storage <code>user_impersonation</code> 的 admin consent</td><td>scope <code>03e0da56-190b-40ad-a80c-ea378c433f7f</code>，资源 <code>e406a681-f3d4-42a8-90b6-c2b029497af1</code></td><td>租户</td></tr>
+  <tr><td>Enterprise Application</td><td>开启 Assignment required，分配 analyst 组</td><td>—</td><td>租户</td></tr>
+</table>
+<p>Cosmos DB 的数据面权限不在这张表里：它用的是 Cosmos 自己的 role assignment（<code>sqlRoleAssignments</code>），不是 <code>Microsoft.Authorization</code> 下的资源，有 Contributor 的部署账号应该能自己建。这一点也要在真实环境里确认。</p>
+
+<h3>token 失效的时候怎么办</h3>
+<p>上次 Power BI 的 delegated token 走过弯路，结论有三条，这次直接照做：</p>
+<ul>
+  <li>先静默刷新，不行再整页登录。上线后的日志证明静默刷新能救回大部分情况。</li>
+  <li><code>fetch</code> 跟不了跳到 Entra 登录页的 302，所以重新登录必须由前端做整页跳转。</li>
+  <li>整页跳转只试一次。如果是设备不合规这类重新登录也解决不了的原因，不设上限就是死循环。</li>
+</ul>
+<figure><svg viewBox="0 0 1100 150" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="token 失效时的恢复阶梯" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="20" y="30" width="244" height="92" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/><text x="32" y="51" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">API 返回 401</text><text x="32" y="71" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">reason = refresh 或 reauth</text><text x="32" y="88" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">带上 Entra 的错误码</text><polyline points="264,76 292,76" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="292" y="30" width="244" height="92" rx="8" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.2"/><text x="304" y="51" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">第一级：静默刷新</text><text x="304" y="71" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">fetch /.auth/refresh</text><text x="304" y="88" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">成功就重试原请求一次</text><polyline points="536,76 564,76" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="564" y="30" width="244" height="92" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="576" y="51" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">第二级：整页重新登录</text><text x="576" y="71" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">window.location 跳 /.auth/login/aad</text><text x="576" y="88" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">sessionStorage 标记：只跳一次</text><polyline points="808,76 836,76" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="836" y="30" width="244" height="92" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.2"/><text x="848" y="51" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">还是不行：停下</text><text x="848" y="71" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">显示错误码和 Sign out 链接</text><text x="848" y="88" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">不再跳转，避免死循环</text></svg></figure>
+<p>另外一条教训：日志里只记录观察到的事实（Entra 返回的错误码、处在哪一级、结果如何），不把“没拿到 token”直接叫成“过期”或者“被 CA 挡了”。上次两边都这样猜过，后来查 sign-in log 发现并不是。</p>
+
+<!-- ============================================================ -->
+<h2>5. Hosting 方案</h2>
+
+<h3>POC 的样子</h3>
+<ul>
+  <li><b>一个平台 image</b> <code>lgc:&lt;版本&gt;</code>：里面是 Web App 的代码、运行时和全部 Python 依赖。Web App、Job、API App 用的都是它，只是启动命令不同。平台代码变了才需要重新 build。</li>
+  <li><b>一个带 graph 的 image</b> <code>lgc-graphs:&lt;时间戳&gt;-&lt;hash&gt;</code>：在平台 image 上加一层，放所有人当前部署的 <code>graph.py</code> 和一个索引文件。每次有人 Deploy 就 build 一个新的。</li>
+  <li><b>一个 Job</b> <code>lgc-batch</code>：cron 触发，在一次 execution 里顺序跑完所有 DAG。</li>
+  <li><b>一个 App</b> <code>lgc-api</code>：每张 graph 一个 HTTP 地址，<code>POST /graphs/{owner}/{dag}/invoke</code>。POC 只开内部 ingress。</li>
+</ul>
+
+<h3>image 更新了，Container App 怎么拿到</h3>
+<p>Container Apps 不会因为 ACR 里某个 tag 被覆盖就自动重新拉。所以做法是：<b>每次 build 用一个新的、不重复的 tag，然后显式地把 Job 和 App 的 image 改成这个 tag</b>。App 会因此产生一个新 revision；Job 的下一次 execution 用新 image。不用 <code>latest</code>：指着 <code>latest</code> 的 revision 不会自己更新，而且回滚的时候没法说清楚要回到哪一个。</p>
+
+<h3>5 个人 × 4 个 DAG = 20 个 LangGraph app，该怎么放</h3>
+<figure><svg viewBox="0 0 1100 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="三种 hosting 方案" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="14" y="12" width="346" height="376" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><text x="26" y="33" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">A　每个 DAG 一个 image</text><rect x="378" y="12" width="346" height="376" rx="8" fill="#ffffff" stroke="#ea580c" stroke-width="1.2"/><text x="390" y="33" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">B　一个 image 装所有 graph（POC）</text><rect x="742" y="12" width="346" height="376" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="1.2"/><text x="754" y="33" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">C　image 只装运行时，graph 从 Blob 读（建议）</text><rect x="30" y="56" width="96" height="40" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="42" y="77" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">image 1</text><polyline points="78,96 78,136" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="30" y="136" width="96" height="40" rx="8" fill="#faf5ff" stroke="#9333ea" stroke-width="1.2"/><text x="42" y="157" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Job 1</text><rect x="136" y="56" width="96" height="40" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="148" y="77" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">image 2</text><polyline points="184,96 184,136" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="136" y="136" width="96" height="40" rx="8" fill="#faf5ff" stroke="#9333ea" stroke-width="1.2"/><text x="148" y="157" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Job 2</text><rect x="242" y="56" width="96" height="40" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="254" y="77" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">image 3</text><polyline points="290,96 290,136" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="242" y="136" width="96" height="40" rx="8" fill="#faf5ff" stroke="#9333ea" stroke-width="1.2"/><text x="254" y="157" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Job 3</text><text x="30" y="204" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">… 20 个 DAG = 20 个 image + 20 个 Job</text><text x="30" y="240" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· Deploy：每次 build 自己的 image（分钟级）</text><text x="30" y="262" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 同时 Deploy：互不影响</text><text x="30" y="284" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 平台升级 / 打补丁：重 build 20 个</text><text x="30" y="306" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 隔离最强；依赖可以各不相同</text><rect x="394" y="56" width="314" height="40" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="406" y="77" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">lgc-graphs:&lt;tag&gt;  = 平台 + 20 个 graph.py</text><polyline points="474,96 474,136" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><polyline points="630,96 630,136" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><rect x="394" y="136" width="150" height="40" rx="8" fill="#faf5ff" stroke="#9333ea" stroke-width="1.2"/><text x="406" y="157" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Job（循环 20 个）</text><rect x="558" y="136" width="150" height="40" rx="8" fill="#faf5ff" stroke="#9333ea" stroke-width="1.2"/><text x="570" y="157" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">API App</text><text x="394" y="204" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">任何人 Deploy = 重 build 整个 image</text><text x="394" y="240" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· Deploy：每次 build（分钟级）</text><text x="394" y="262" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 同时 Deploy：后完成的覆盖先完成的</text><text x="394" y="284" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 平台升级：build 一次</text><text x="394" y="306" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 一个坏 image 影响所有 DAG</text><rect x="758" y="56" width="150" height="40" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="770" y="77" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">lgc:&lt;平台版本&gt;</text><rect x="922" y="56" width="150" height="40" rx="8" fill="#ecfeff" stroke="#0891b2" stroke-width="1.2"/><text x="934" y="77" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">Blob：graph 各版本</text><polyline points="833,96 833,136" fill="none" stroke="#64748b" stroke-width="1.6" marker-end="url(#a64748b)"/><polyline points="997,96 958,136" fill="none" stroke="#047857" stroke-width="1.6" marker-end="url(#a047857)" stroke-dasharray="5 4"/><rect x="758" y="136" width="314" height="40" rx="8" fill="#faf5ff" stroke="#9333ea" stroke-width="1.2"/><text x="770" y="157" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">每个 DAG 一次独立的 Job execution</text><text x="758" y="204" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Deploy = 写一版 graph + 改指针，不 build</text><text x="758" y="240" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· Deploy：秒级</text><text x="758" y="262" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 同时 Deploy：各写各的目录，没有冲突</text><text x="758" y="284" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 平台升级：CI build 一次</text><text x="758" y="306" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">· 回滚 = 把指针指回上一版</text></svg></figure>
+<table>
+  <tr><th></th><th>A　每个 DAG 一个 image</th><th>B　一个 image 装所有 graph</th><th>C　image 只装运行时，graph 从 Blob 读</th></tr>
+  <tr><td>点一次 Deploy 要多久</td><td>一次 build，分钟级</td><td>一次 build，分钟级</td><td>写两个文件，秒级</td></tr>
+  <tr><td>两个人同时 Deploy</td><td>没有冲突，各 build 各的</td><td>有冲突，见下面</td><td>没有冲突，各写各的目录</td></tr>
+  <tr><td>一个 DAG 出问题会不会影响别人</td><td>不会</td><td>image 本身坏了会影响所有人</td><td>不会，每个 DAG 是一次独立的 execution</td></tr>
+  <tr><td>平台升级或者基础 image 打安全补丁</td><td>重 build 20 个 image</td><td>build 一次</td><td>build 一次</td></tr>
+  <tr><td>回滚一个 DAG</td><td>把那个 Job 指回旧 tag</td><td>要重新 build 一个包含旧版本的 image</td><td>把指针指回旧版本目录</td></tr>
+  <tr><td>每个 DAG 能不能有自己的依赖</td><td>能</td><td>不能</td><td>不能</td></tr>
+  <tr><td>“线上跑的到底是哪份代码”</td><td>看 image tag</td><td>看 image tag</td><td>看部署记录里的版本号和 sha256；版本目录写入后不可变</td></tr>
+</table>
+
+<h3>我的建议</h3>
+<p><b>POC 之后走 C，不走 A。</b>理由只有一条，但很硬：这个平台上所有 DAG 的代码都是同一个模板生成的，依赖完全一样。image 的价值是把“代码加依赖”打包成一个不可变的整体，而这里依赖从不变化，变化的只有一个几 KB 的生成文件。为这个文件每次跑一遍 docker build、维护 20 个 image、打补丁时重 build 20 次，换不来任何额外的隔离，因为 C 里每个 DAG 本来就是独立的进程。</p>
+<p><b>什么时候 A 才是对的</b>：等到 Box 里可以放自定义代码，或者某个 DAG 需要别人没有的 Python 包。那时依赖开始分化，才需要每个 DAG（或者每种依赖组合）一个 image。到那一步的做法是：Deploy 请求进一个队列，由专门的 builder 消费；image 命名 <code>graphs/&lt;owner&gt;/&lt;dag&gt;:v&lt;版本&gt;</code>，tag 不可覆盖；每个 DAG 一个 Job。</p>
+<p>你问的“只要有人 push 新的 graph 就生成一个新 image，一步到位”：技术上可行，但它解决的是一个现在还不存在的问题（依赖分化），却要现在就付出 build 时间和 image 数量的成本。</p>
+<figure><svg viewBox="0 0 1100 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="演进路线" font-family="-apple-system,BlinkMacSystemFont,PingFang SC,Helvetica Neue,Arial,sans-serif"><defs><marker id="a1d4ed8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker><marker id="a047857" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker><marker id="a64748b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker><marker id="ab45309" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker><marker id="a0f172a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/></marker></defs><rect x="20" y="24" width="244" height="122" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.2"/><text x="32" y="45" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">现在：POC</text><text x="32" y="65" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">一个共用 image，Deploy 时 build</text><text x="32" y="82" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">一个 Job 顺序跑所有 DAG</text><text x="32" y="99" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">不处理并发 Deploy</text><polyline points="264,85 292,85" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="292" y="24" width="244" height="122" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.2"/><text x="304" y="45" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">下一步：去掉 Deploy 时的 build</text><text x="304" y="65" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">image 只在平台代码变化时由 CI build</text><text x="304" y="82" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Job 启动时按指针从 Blob 取 graph</text><text x="304" y="99" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">并发 Deploy 的问题消失</text><polyline points="536,85 564,85" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="564" y="24" width="244" height="122" rx="8" fill="#faf5ff" stroke="#9333ea" stroke-width="1.2"/><text x="576" y="45" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">量上来：每个 DAG 一次 execution</text><text x="576" y="65" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">调度器给每个 DAG 起一次 execution</text><text x="576" y="82" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">DAG 之间并行、互相隔离</text><text x="576" y="99" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">统一的 TPM 预算分配</text><polyline points="808,85 836,85" fill="none" stroke="#0f172a" stroke-width="1.6" marker-end="url(#a0f172a)"/><rect x="836" y="24" width="244" height="122" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.2"/><text x="848" y="45" font-size="13" fill="#0f172a" text-anchor="start" font-weight="600">以后：Kubernetes</text><text x="848" y="65" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">同一个 image，CronJob / Job</text><text x="848" y="82" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">Workload Identity 替代 UAMI 挂载</text><text x="848" y="99" font-size="11.5" fill="#334155" text-anchor="start" font-weight="400">需要自定义依赖时再做每 DAG image</text></svg></figure>
+
+<h3>两个 analyst 同时在线、同时 Deploy</h3>
+<table>
+  <tr><th>阶段</th><th>会发生什么</th><th>怎么处理</th></tr>
+  <tr><td>POC（方案 B，不加锁）</td><td>两次 build 各自在开始时读取“所有人当前部署的 graph”。如果先开始的那次 build 后完成，它会把 Job 改回一个不包含另一个人最新版本的 image。</td><td>不处理，这是你同意的 POC 范围。不会永久丢东西：每次 build 都是从 Blob 重新读全量，下一次任何人 Deploy 就恢复了。画布上能看到自己的 DAG 实际在哪个 image 里。</td></tr>
+  <tr><td>如果要留在方案 B</td><td>同上</td><td>在 Blob 上放一个 lease 当全局锁，build 排队一个一个来。代价是所有人的 Deploy 串行，一次一两分钟。</td></tr>
+  <tr><td>方案 C</td><td>两个人各自往自己的目录写一个新版本、改自己的指针</td><td>没有共享的东西，不需要处理。同一个人对同一个 DAG 连点两次，用 Blob 的 ETag 条件写挡住第二次。</td></tr>
+  <tr><td>方案 A</td><td>各 build 各的 image</td><td>不同 DAG 之间没有冲突；同一个 DAG 的重复 Deploy 在队列里按 DAG 串行。</td></tr>
+</table>
+
+<h3>一个 Container App 拉一个 image，还是拉多个 image</h3>
+<p>一个 App（或 Job）对应一个 image。Container Apps 允许一个 App 里放多个 container，但那是 sidecar 的用法：它们一起启动、一起扩缩、共用一个对外端口，不适合用来放 20 个互不相干的 graph。所以选择只有两种：N 个 App 各拉各的 image（方案 A），或者一个 image 被一个 App 和一个 Job 使用（方案 B 和 C）。Container Apps 的 consumption 计费下，没有流量的 App 和没在跑的 Job 不花钱，所以方案 A 的 20 个 Job 在费用上没问题，问题在 build 和维护。</p>
+
+<h3>以后换成 Kubernetes</h3>
+<table>
+  <tr><th>现在（Container Apps）</th><th>以后（AKS）</th><th>要改什么</th></tr>
+  <tr><td>Job，cron 触发</td><td>CronJob</td><td>只是部署清单不同，image 和启动命令不变</td></tr>
+  <tr><td>每个 DAG 一次 execution</td><td>每个 DAG 一个 Job，或者用 KEDA 从队列里按量起 Job</td><td>调度器从“调 Container Apps API”换成“建 Kubernetes Job”</td></tr>
+  <tr><td>App <code>lgc-api</code></td><td>Deployment + Service + Ingress</td><td>无</td></tr>
+  <tr><td>user-assigned identity 挂在 Job 上</td><td>Workload Identity（同一个 identity，通过 federated credential 绑到 service account）</td><td>代码不用改，identity 和它的授权都保留</td></tr>
+</table>
+<p>代码里和 Container Apps 绑定的只有 Deploy 最后“把 image 换上去”那一个函数，这是有意隔离的。</p>
+
+<!-- ============================================================ -->
+<h2>6. 每天 5,000 条 transcript 的 TPM 估算</h2>
+
+<div class="box">
+<b>结论</b>
+瓶颈是 Foundry deployment 的 TPM 配额。一个 DAG 处理 5,000 条大约是 5,000 万 token；要在 2 小时内跑完需要约 42 万 TPM。20 个 DAG 都处理全部 transcript 是 10 亿 token，8 小时跑完需要约 210 万 TPM。实际配额是多少取决于 subscription、region 和模型，要在 Foundry 的 quota 页面上看，我这里没有这个数字。
+</div>
+
+<h3>假设</h3>
+<table>
+  <tr><th>项</th><th>取值</th><th>依据</th></tr>
+  <tr><td>一条 transcript</td><td>约 2,000 token</td><td>按 8 到 10 分钟的通话估。<b>你给了样本数据之后要用真实长度重算</b>，这是整个估算里最敏感的一个数</td></tr>
+  <tr><td>一张 DAG</td><td>6 次模型调用</td><td>3 个 Box 读完整 transcript（每次输入约 2,300、输出约 200），3 个下游 Box 读上游结果（每次输入约 500、输出约 150）</td></tr>
+  <tr><td>一条 transcript 过一张 DAG</td><td>约 10,000 token、6 个请求</td><td>3 × 2,500 + 3 × 650 ≈ 9,450，取整</td></tr>
+</table>
+
+<h3>需要多少 TPM</h3>
+<table>
+  <tr><th>场景</th><th class="num">每天 token</th><th class="num">每天请求数</th><th class="num">1 小时跑完</th><th class="num">2 小时</th><th class="num">4 小时</th><th class="num">8 小时</th></tr>
+  <tr><td>1 个 DAG 处理全部 5,000 条</td><td class="num">5,000 万</td><td class="num">3 万</td><td class="num">83 万 TPM</td><td class="num">42 万</td><td class="num">21 万</td><td class="num">10 万</td></tr>
+  <tr><td>4 个 DAG（一个 analyst 的量）</td><td class="num">2 亿</td><td class="num">12 万</td><td class="num">333 万 TPM</td><td class="num">167 万</td><td class="num">83 万</td><td class="num">42 万</td></tr>
+  <tr><td>20 个 DAG 都处理全部</td><td class="num">10 亿</td><td class="num">60 万</td><td class="num">1,667 万 TPM</td><td class="num">833 万</td><td class="num">417 万</td><td class="num">208 万</td></tr>
+  <tr><td>20 个 DAG，每个只认领 20%</td><td class="num">约 4.3 亿</td><td class="num">约 22 万</td><td class="num">717 万 TPM</td><td class="num">358 万</td><td class="num">179 万</td><td class="num">90 万</td></tr>
+</table>
+<p>最后一行的算法：每个 DAG 先用一次分类调用（约 2,300 token）决定要不要处理，5,000 条都要过这一步；然后只有 1,000 条走完整流程。20 × (5,000 × 2,300 + 1,000 × 10,000) = 4.3 亿。认领门能省一半以上，但 20 个 DAG 各自对 5,000 条做一次分类本身也要 2.3 亿 token。如果很多 DAG 的认领条件相似，值得以后做成“先统一分类一次，再分发”。</p>
+
+<h3>设计上对应要做的事</h3>
+<table>
+  <tr><th>措施</th><th>为什么</th><th>POC 里有没有</th></tr>
+  <tr><td>Job 不追求 8 点一下子跑完，按 TPM 预算匀速跑</td><td>用配额的 80% 左右匀速跑，比冲到 429 再退避更快也更稳。比如预算 40 万 TPM，每条 1 万 token，就是每分钟 40 条，5,000 条约 2 小时</td><td>有并发上限（环境变量），没有按 token 计的限速器</td></tr>
+  <tr><td>遇到 429 按 Retry-After 退避重试</td><td>配额是所有人共用的，瞬时超过是常态</td><td>有，重试 8 次</td></tr>
+  <tr><td>交互和批量用两个 deployment</td><td>批量跑满配额的时候，analyst 的 Test Run 不会被一起限流</td><td>代码支持，按模型名区分；Bicep 里要建两个</td></tr>
+  <tr><td>每条 transcript 的结果单独落库，水位只在成功后推进</td><td>Job 中途失败或超时，重跑只补没做完的，不重复花 token</td><td>有</td></tr>
+  <tr><td>分类用小模型</td><td>Categorize 的输出只有一个词，小模型的配额通常大得多、价格低一个量级</td><td>每个 Box 可以单独选模型</td></tr>
+  <tr><td>给 Categorize 设一个小的 max_tokens</td><td>按微软文档，Azure 限流时估算的 token 包含请求里的 max_tokens，不设会按很大的值预扣。这一条需要实测确认</td><td>没有</td></tr>
+  <tr><td>把 transcript 放在 prompt 最前面</td><td>同一条 transcript 被多个 Box 读的时候，相同的前缀可以命中 prompt caching，输入 token 有折扣。省钱，不省 TPM</td><td>没有，现在由用户自己决定 prompt 怎么写</td></tr>
+  <tr><td>Batch API</td><td>便宜约一半，有独立的配额，24 小时内返回。但多步的 DAG 每一步都要等一轮，只适合单个 Box 的 DAG</td><td>没有，以后再看</td></tr>
+  <tr><td>Job 的超时时间</td><td>Container Apps Job 有 replica timeout，要设得比预期的处理窗口长</td><td>Bicep 里设 6 小时</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2>7. 上次踩的坑，这次怎么避开</h2>
+<p>我读了 html-upload-kmx 里全部 17 条 pitfall 记录和 11 条分歧记录。下面是和这个项目直接相关的。</p>
+<table>
+  <tr><th>上次发生了什么</th><th>这次的做法</th></tr>
+  <tr><td>组超过 200 的人 token 里没有组，代码去 Graph 查，前后试了 4 个 endpoint 才稳定</td><td>代码不读组、不调 Graph。App registration 不配置 <code>groupMembershipClaims</code>。</td></tr>
+  <tr><td>给 Managed Identity 新授的权限，不同实例的 token 里出现的时间不一样，造成时好时坏的 403</td><td>运行时不新建任何 role assignment；目录 owner 立即生效。一次性的授权在上线前做完，用真实请求验证过再放用户进来。</td></tr>
+  <tr><td>部署账号没有 <code>roleAssignments/write</code>，Bicep 里的授权资源让 provision 反复失败</td><td>Bicep 里所有 role assignment 受一个开关控制，默认关。第 4 节那张清单交给 cloud team。</td></tr>
+  <tr><td>凭记忆填 Graph 权限的 GUID，填错了</td><td>本文档和 Bicep 里的 role id、scope id 都用 <code>az</code> 实际查过。</td></tr>
+  <tr><td>App registration 声明了 scope、admin consent 也给了，但 EasyAuth 登录时没申请，token 里没有</td><td>声明的权限和登录时申请的 scope 写在同一个 Bicep 文件里相邻的位置；部署后回读实际配置对比。</td></tr>
+  <tr><td>手工加的 redirect URI 被 provision 覆盖，自定义域名登录失败</td><td>所有 hostname 的 callback 都写进 Bicep，包括以后的自定义域名。</td></tr>
+  <tr><td>删除重建 Function App，system-assigned identity 消失，所有授权重做</td><td>全部用 user-assigned identity，和 App 的生命周期分开。</td></tr>
+  <tr><td>Oryx build 显示成功，运行时缺依赖，prod 两次 503</td><td>Web App 用 container 部署。image 能在本地跑起来，才往上推。</td></tr>
+  <tr><td>部署包里混进 1.5 GB 的 node_modules，上线后没有 function</td><td>Dockerfile 加 <code>.dockerignore</code> 明确划定打包范围。</td></tr>
+  <tr><td>本地伪造 EasyAuth header 的测试被说成“认证通过”；没有组的账号因为 demo 数据的 fallback 看到了所有 container</td><td>本地模式必须显式设置 <code>LGC_MODE=local</code>；azure 模式下没有 EasyAuth header 直接返回 401，没有任何 fallback。本文档明确写了本地测试只证明业务逻辑，不证明认证链路。</td></tr>
+  <tr><td>把“没拿到 token”直接归因成过期或者 CA，后来 sign-in log 证明不是</td><td>先静默刷新，再整页登录一次；日志只记观察到的错误码和结果。</td></tr>
+  <tr><td>查日志的方式不对，查不到就下结论说“没有流量”</td><td>日志是 stdout 的结构化单行文本，经 diagnostic setting 进 Log Analytics。查之前先跑一条不带过滤条件的计数，确认查询通道本身是通的。</td></tr>
+  <tr><td>名字里带 sbx 就当成可以随便重建的环境，实际有真实用户</td><td>我不会自己 provision 或 deploy。新项目建在独立的 resource group，不碰 html-upload 的任何资源。</td></tr>
+  <tr><td>把相似名字的 role 当成一回事（Storage Account Contributor 不是数据面的 role）</td><td>清单里写的是数据面的 role，并附了 id。</td></tr>
+  <tr><td>配置迁移时留了旧配置的 fallback，被你否掉</td><td>每个配置只有一个来源；缺了就在启动时报错并指出是哪一个。</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2>8. POC 现状和下一步</h2>
+<table>
+  <tr><th>部分</th><th>状态</th><th>验证到什么程度</th></tr>
+  <tr><td>画布（Prompt Box、Categorize Box、连线、保存、打开别人的 DAG）</td><td>已实现</td><td>本地浏览器里操作过</td></tr>
+  <tr><td>DAG 校验和 LangGraph 代码生成</td><td>已实现</td><td>自动化测试：分流、并行、汇合、10 个并行 Box、用户输入不会变成代码、各种非法 DAG</td></tr>
+  <tr><td>Test Run</td><td>已实现</td><td>本地用假模型跑通。没有连过真实的 Foundry</td></tr>
+  <tr><td>Deploy：发布版本、打包 build context</td><td>已实现</td><td>本地跑通，产出的 graphs 目录能被运行时加载</td></tr>
+  <tr><td>Deploy：ACR build、更新 Container App</td><td>代码已写</td><td><b>没有在 Azure 上跑过</b></td></tr>
+  <tr><td>每日批处理（水位、幂等、并发上限）</td><td>已实现</td><td>本地用文件代替 Cosmos 跑通。Cosmos 那一侧没有跑过</td></tr>
+  <tr><td>EasyAuth + OBO + ADLS</td><td>代码已写</td><td><b>没有在 Azure 上跑过</b></td></tr>
+  <tr><td>Bicep</td><td>已写</td><td>只做过本地编译，没有 provision 过</td></tr>
+</table>
+<h3>建议的顺序</h3>
+<ol>
+  <li>你 review 这份文档，定下第 1 节的四件事。</li>
+  <li>在真实租户里做半天验证：只部署 Storage、App registration 和 Web App，确认 OBO 换 token、目录 owner 的写权限、超过 200 组的账号、Conditional Access 这四件事。这一步如果不通，后面的设计要调整，所以放最前面。</li>
+  <li>把清单交给 cloud team，同时 provision 其余资源。</li>
+  <li>你提供 transcript 样本，对齐字段名，用真实长度重算 TPM。</li>
+  <li>接上真实的 Foundry 和 LangSmith，跑一次端到端。</li>
+</ol>
+
+</main>
+</body>
+</html>

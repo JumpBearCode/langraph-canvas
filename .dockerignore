@@ -1,0 +1,7 @@
+# Allow-list: only what the image needs gets sent to the build.
+*
+!pyproject.toml
+!uv.lock
+!src
+!samples
+**/__pycache__

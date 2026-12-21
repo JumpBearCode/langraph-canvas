@@ -1,0 +1,10 @@
+# Reference copy of the previous project (has its own git history + .azure env files).
+html-upload-kmx/
+.venv/
+__pycache__/
+*.pyc
+.env
+.azure/
+data/
+.pytest_cache/
+.DS_Store
