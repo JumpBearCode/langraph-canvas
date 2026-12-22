@@ -7,33 +7,27 @@
 ## 三个目录，三个角色
 
 ```mermaid
-flowchart LR
+flowchart TB
     User["用户浏览器"]
-    subgraph AS["appservice/ · App Service"]
-        Web["画布 + Test Run<br/>Deploy / Schedule / Jobs 页面"]
-    end
-    subgraph CA["container/ · Container Apps"]
-        API["API<br/>POST /run/owner/graph"]
-        Job["batch job<br/>每 5 分钟醒一次"]
-    end
-    Blob[("Blob Storage<br/>DAG 草稿 + 已部署的代码")]
-    PG[("Postgres<br/>已部署的 graph、schedule、运行记录")]
+    Web["appservice/ · App Service<br/>画布 + Test Run<br/>Deploy / Schedule / Jobs 页面"]
+    Blob[("Blob Storage<br/>DAG 草稿<br/>已部署的代码")]
+    PG[("Postgres<br/>已部署的 graph<br/>schedule、运行记录")]
+    API["container/ · Container Apps<br/>API：POST /run/owner/graph"]
+    Job["container/ · Container Apps<br/>batch job：每 5 分钟醒一次"]
     Cosmos[("Cosmos DB<br/>transcript 进，insight 出")]
-    LLM["Azure OpenAI / Foundry"]
 
     User --> Web
-    Web -->|"以用户身份读写"| Blob
+    Web -->|"以用户身份<br/>写草稿和代码"| Blob
     Web -->|"登记 graph<br/>写 schedule、排队"| PG
     Web -->|"单条调用"| API
-    API --> PG
-    Job --> PG
-    API -->|"读代码"| Blob
-    Job -->|"读代码"| Blob
-    Job --> Cosmos
-    Web -->|"Test Run"| LLM
-    API --> LLM
-    Job --> LLM
+    PG -->|"版本和<br/>代码位置"| API
+    PG <-->|"领取任务<br/>回写状态"| Job
+    Blob -->|"代码"| API
+    Blob -->|"代码"| Job
+    Job <-->|"读 transcript<br/>写 insight"| Cosmos
 ```
+
+图里没有画的一条：App Service（Test Run）、API、batch job 都用各自的 Managed Identity 调 Azure OpenAI / Foundry。
 
 | 目录 | 跑在哪 | 做什么 |
 |---|---|---|
