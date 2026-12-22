@@ -3,7 +3,7 @@
 import re
 from functools import lru_cache
 
-from . import settings
+from shared import settings
 
 
 @lru_cache(maxsize=64)
@@ -18,8 +18,10 @@ def make_llm(model, temperature=0.0):
     from azure.identity import DefaultAzureCredential, get_bearer_token_provider
     from langchain_openai import AzureChatOpenAI
 
+    # azure mode: this workload's managed identity. local mode with the real
+    # provider: whoever is signed in with `az login`.
     credential = DefaultAzureCredential(
-        managed_identity_client_id=settings.WORKLOAD_CLIENT_ID or None
+        managed_identity_client_id=None if settings.IS_LOCAL else settings.WORKLOAD_CLIENT_ID
     )
     return AzureChatOpenAI(
         azure_endpoint=settings.AZURE_OPENAI_ENDPOINT,

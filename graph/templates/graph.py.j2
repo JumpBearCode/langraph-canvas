@@ -9,11 +9,12 @@ so nothing a user typed is ever executed as code.
 
 from typing import Annotated, Literal, TypedDict
 
+from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from lgc.llm import make_llm
+from graph.llm import make_llm
 
 DAG_ID = {{ dag.id | py }}
 DAG_NAME = {{ dag.name | py }}
@@ -131,12 +132,22 @@ GRAPH = build_graph()
 
 async def run(transcript, *, transcript_id=None, tags=(), metadata=None):
     """Run the DAG on one transcript. Traced to LangSmith as one run per call
-    (LANGSMITH_TRACING / LANGSMITH_API_KEY / LANGSMITH_PROJECT come from the environment)."""
+    (LANGSMITH_TRACING / LANGSMITH_API_KEY / LANGSMITH_PROJECT come from the environment).
+
+    Returns every box's output, the final results, and the tokens the run used."""
+    usage = UsageMetadataCallbackHandler()
     config = {
         "run_name": f"lgc:{DAG_ID}",
         "tags": ["langraph-canvas", f"dag:{DAG_ID}", *tags],
         "metadata": {"dag_id": DAG_ID, "dag_sha256": DAG_SHA256, "transcript_id": transcript_id, **(metadata or {})},
+        "callbacks": [usage],
     }
     state = await GRAPH.ainvoke({"transcript": transcript, "outputs": {}, "payloads": {}}, config=config)
     outputs = state.get("outputs", {})
-    return {"outputs": outputs, "final": {name: outputs[name] for name in TERMINALS if name in outputs}}
+    per_model = usage.usage_metadata.values()
+    return {
+        "outputs": outputs,
+        "final": {name: outputs[name] for name in TERMINALS if name in outputs},
+        "tokens_in": sum(u.get("input_tokens", 0) for u in per_model),
+        "tokens_out": sum(u.get("output_tokens", 0) for u in per_model),
+    }

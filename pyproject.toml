@@ -1,35 +1,43 @@
 [project]
 name = "langraph-canvas"
-version = "0.1.0"
+version = "0.2.0"
 description = "No-code canvas that turns Prompt / Categorize boxes into LangGraph apps"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    # web framework (appservice/, container/api.py)
     "fastapi>=0.115",
     "uvicorn>=0.30",
+    "httpx>=0.27",
+    # DAG -> LangGraph (graph/)
     "jinja2>=3.1",
     "pydantic>=2.7",
-    "httpx>=0.27",
     "langgraph>=0.4",
-    "langchain-core>=0.3",
+    "langchain-core>=0.3.49",
     "langchain-openai>=0.3",
     "langsmith>=0.3",
+    # Azure data plane
     "azure-identity>=1.19",
     "azure-storage-file-datalake>=12.18",
     "azure-cosmos>=4.9",
     "msal>=1.31",
+    # Postgres registry and schedules (shared/db.py)
+    "psycopg[binary]>=3.2",
+    "croniter>=3.0",
+    "tzdata>=2024.1",
+    # logs and traces to Application Insights (shared/obs.py)
+    "azure-monitor-opentelemetry>=1.8",
 ]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
 
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/lgc"]
+# Not an installable package: the four folders are imported straight from the
+# repository root (appservice, graph, container, shared).
+[tool.uv]
+package = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+pythonpath = ["."]
 asyncio_default_fixture_loop_scope = "function"

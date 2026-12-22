@@ -14,7 +14,7 @@ import json
 import threading
 import time
 
-from . import obs, settings
+from shared import obs, settings
 
 OID_CLAIM = "http://schemas.microsoft.com/identity/claims/objectidentifier"
 # Entra codes meaning "the token EasyAuth handed us is stale": a silent
@@ -33,7 +33,7 @@ class AuthError(Exception):
 def principal(request):
     """{"oid", "name", "upn"} of the signed-in user."""
     if settings.IS_LOCAL:
-        return {"oid": settings.LOCAL_USER_OID, "name": "Local Developer", "upn": "local@dev"}
+        return dict(settings.LOCAL_USER)
     encoded = request.headers.get("x-ms-client-principal")
     if not encoded:
         # Never fall back to a default identity outside local mode.
@@ -97,9 +97,15 @@ class OboCredential:
         raise AuthError(reason, codes, result.get("error", ""))
 
 
-def user_credential(request, user):
+def access_token(request, user):
+    """The user's access token for this app, as EasyAuth stored it at sign-in.
+    It is the input to On-Behalf-Of, and what the runtime API accepts as a bearer token."""
     token = request.headers.get("x-ms-token-aad-access-token")
     if not token:
         obs.event("OBO", outcome="no-token-header", user=user["oid"])
         raise AuthError("refresh", detail="EasyAuth did not supply an access token")
-    return OboCredential(token, user["oid"])
+    return token
+
+
+def user_credential(request, user):
+    return OboCredential(access_token(request, user), user["oid"])

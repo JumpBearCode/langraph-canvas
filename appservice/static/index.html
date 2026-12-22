@@ -56,6 +56,7 @@
 <body>
 <header>
   <b>LangGraph Canvas</b>
+  <a href="/jobs">Jobs</a>
   <input id="dagId" placeholder="dag-id" size="18" title="lowercase letters, digits, -">
   <input id="dagName" placeholder="Display name" size="22">
   <button id="addPrompt">+ Prompt Box</button>
@@ -85,39 +86,12 @@
 <div id="banner"></div>
 <dialog id="codeDialog"><pre id="codeText"></pre><form method="dialog"><button>Close</button></form></dialog>
 
+<script src="/static/common.js"></script>
 <script>
-const $ = id => document.getElementById(id);
 const world = $('world'), wires = $('wires');
-let me = null, models = [], dag = blank(), currentOwner = null, sampleIndex = 0, pollTimer = null;
+let me = null, models = [], dag = blank(), currentOwner = null, sampleIndex = 0;
 
 function blank() { return { schema_version: 1, id: '', name: '', nodes: [], edges: [] }; }
-
-function banner(text, isError) {
-  const el = $('banner');
-  el.textContent = text; el.className = isError ? 'err' : ''; el.style.display = 'block';
-  clearTimeout(banner.timer);
-  banner.timer = setTimeout(() => el.style.display = 'none', isError ? 9000 : 2500);
-}
-
-// ---- API, with the token recovery ladder: silent refresh, then one full-page sign-in ----
-async function api(method, url, body, isRetry) {
-  const response = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-  const data = await response.json().catch(() => ({}));
-  if (response.status === 401) {
-    if (!isRetry && (await fetch('/.auth/refresh').catch(() => ({ ok: false }))).ok) return api(method, url, body, true);
-    if (!sessionStorage.getItem('lgcReauthTried')) {
-      sessionStorage.setItem('lgcReauthTried', '1');
-      // fetch cannot follow a redirect to the Entra sign-in page; the whole page has to go.
-      location.assign('/.auth/login/aad?post_login_redirect_uri=' + encodeURIComponent(location.pathname));
-      return new Promise(() => {});
-    }
-    throw new Error(`Sign-in could not be renewed (${data.reason || ''} ${(data.codes || []).join(',')}). Use /.auth/logout and sign in again.`);
-  }
-  if (!response.ok) throw new Error(data.errors ? data.errors.join('\n') : (data.detail || data.reason || response.statusText));
-  sessionStorage.removeItem('lgcReauthTried');
-  return data;
-}
-const guard = fn => async (...args) => { try { await fn(...args); } catch (err) { banner(err.message, true); } };
 
 // ---- canvas ----
 function uid() { return 'n' + Math.random().toString(36).slice(2, 8); }
@@ -133,12 +107,6 @@ function addNode(type) {
 function field(node, key, el, parse) {
   el.value = Array.isArray(node[key]) ? node[key].join(', ') : (node[key] ?? '');
   el.addEventListener('input', () => { node[key] = parse ? parse(el.value) : el.value; });
-  return el;
-}
-
-function make(tag, props, ...kids) {
-  const el = Object.assign(document.createElement(tag), props || {});
-  kids.forEach(k => el.append(k));
   return el;
 }
 
@@ -269,9 +237,7 @@ const refreshList = guard(async () => {
     const title = item.mine ? 'My DAGs' : item.owner_name;
     if (title !== group) { el.append(make('h4', { textContent: title })); group = title; }
     const row = make('div', { className: 'dag' + (item.owner === currentOwner && item.id === dag.id ? ' on' : '') }, make('span', { textContent: item.id }));
-    if (item.deployed) row.append(make('span', {
-      className: 'pill' + (item.deployed.status === 'failed' ? ' bad' : item.deployed.status === 'building' ? ' busy' : ''),
-      textContent: item.deployed.status === 'deployed' ? 'v' + item.deployed.version : item.deployed.status }));
+    if (item.deployed_version) row.append(make('span', { className: 'pill', textContent: 'v' + item.deployed_version }));
     row.onclick = guard(async () => show(await api('GET', `/api/dags/${item.owner}/${item.id}`), item.owner));
     el.append(row);
   }
@@ -304,7 +270,7 @@ $('run').onclick = guard(async () => {
   $('status').textContent = 'running…'; $('output').textContent = '';
   try {
     const result = await api('POST', '/api/test-run', { dag: readHeader(), transcript: $('transcript').value });
-    $('status').textContent = `done in ${result.seconds}s`;
+    $('status').textContent = `done in ${result.seconds}s · ${result.tokens_in} tokens in, ${result.tokens_out} out`;
     $('output').textContent = 'FINAL\n' + JSON.stringify(result.final, null, 2);
     render(result.outputs);
   } catch (err) { $('status').textContent = 'failed'; throw err; }
@@ -315,18 +281,9 @@ $('deploy').onclick = guard(async () => {
   if (currentOwner && currentOwner !== me.oid) throw new Error('This DAG belongs to someone else. Save your own copy first.');
   await api('PUT', '/api/dags/' + dag.id, dag);
   currentOwner = me.oid;
-  const record = await api('POST', `/api/dags/${dag.id}/deploy`, dag);
-  $('status').textContent = `deploy v${record.version}: ${record.step}`;
-  clearInterval(pollTimer);
-  const id = dag.id;
-  pollTimer = setInterval(guard(async () => {
-    const now = await api('GET', `/api/dags/${me.oid}/${id}/deployment`);
-    $('status').textContent = `deploy v${now.version}: ${now.status} (${now.step})`;
-    if (now.status !== 'building') {
-      clearInterval(pollTimer); refreshList();
-      $('output').textContent = now.status === 'deployed' ? `Deployed v${now.version}\nimage: ${now.image}\ngraphs in image: ${now.graphs_in_image}` : `Deploy failed\n${now.error}`;
-    }
-  }), 3000);
+  const deployed = await api('POST', `/api/dags/${dag.id}/deploy`, dag);
+  $('status').textContent = `deployed v${deployed.version}`;
+  $('output').textContent = `Deployed v${deployed.version}. It is live now:\n  POST ${deployed.run}\n\nSchedule it or start a batch run on the Jobs page.`;
   refreshList();
 });
 
@@ -335,7 +292,7 @@ $('stage').addEventListener('scroll', () => drawWires());
 guard(async () => {
   const info = await api('GET', '/api/me');
   me = info.user; models = info.models;
-  $('who').textContent = `${me.name} · ${info.mode}${info.llm === 'fake' ? ' · FAKE MODEL' : ''}`;
+  $('who').textContent = `${me.name} (${me.alias}) · ${info.mode}${info.llm === 'fake' ? ' · FAKE MODEL' : ''}${info.traced ? '' : ' · LangSmith OFF'}`;
   refreshList();
 })();
 </script>

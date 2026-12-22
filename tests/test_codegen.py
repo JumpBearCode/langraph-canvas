@@ -1,14 +1,10 @@
 import json
-import os
 from pathlib import Path
-
-os.environ.setdefault("LGC_MODE", "local")
-os.environ.setdefault("LGC_LLM_PROVIDER", "fake")
 
 import pytest
 
-from lgc import codegen
-from lgc.dagspec import DagError, validate
+from graph import codegen
+from graph.dagspec import DagError, validate
 
 SAMPLE = json.loads(Path("samples/service-quality.dag.json").read_text())
 
@@ -89,3 +85,9 @@ def test_validation_rejects(mutate, message):
     with pytest.raises(DagError) as err:
         validate(dag)
     assert message in str(err.value)
+
+
+async def test_run_reports_token_usage_fields():
+    result = await run(SAMPLE, "x pick:yes")
+    # The fake model reports no usage; the fields must still be there for the callers that sum them.
+    assert result["tokens_in"] == 0 and result["tokens_out"] == 0

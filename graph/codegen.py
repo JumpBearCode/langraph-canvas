@@ -9,7 +9,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .dagspec import validate
 
-CODEGEN_VERSION = "1"
+CODEGEN_VERSION = "2"
 
 _env = Environment(
     loader=FileSystemLoader(Path(__file__).parent / "templates"),
@@ -96,7 +96,7 @@ END_NAME = "__end__"
 
 def load_module(code, name):
     """Execute generated source and return it as a module (exposes GRAPH and run)."""
-    spec = importlib.util.spec_from_loader(f"lgc_graph_{name}", loader=None)
+    spec = importlib.util.spec_from_loader(f"lgc_graph_{name.replace('-', '_')}", loader=None)
     module = importlib.util.module_from_spec(spec)
     exec(compile(code, f"<graph:{name}>", "exec"), module.__dict__)
     return module

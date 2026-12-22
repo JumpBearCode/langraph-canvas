@@ -5,9 +5,9 @@
       "id": "service-quality",
       "name": "Service quality",
       "nodes": [
-        {"id": "n1", "type": "prompt", "name": "summary", "model": "gpt-4o-mini",
+        {"id": "n1", "type": "prompt", "name": "summary", "model": "gpt-4.1-mini",
          "system": "", "prompt": "Summarise:\n{input}", "temperature": 0, "x": 40, "y": 40},
-        {"id": "n2", "type": "categorize", "name": "is_complaint", "model": "gpt-4o-mini",
+        {"id": "n2", "type": "categorize", "name": "is_complaint", "model": "gpt-4.1-mini",
          "prompt": "Is the customer complaining?", "categories": ["yes", "no"]}
       ],
       "edges": [

@@ -1,19 +1,19 @@
-"""Where DAGs and generated code live.
+"""Where DAGs and their generated code live.
 
-    dags/<owner object id>/profile.json
-    dags/<owner object id>/<dag id>/dag.json
-    dags/<owner object id>/<dag id>/deployment.json
-    dags/<owner object id>/<dag id>/deployed/v0003/{dag.json, graph.py, manifest.json}
+    dags/<owner object id>/<dag id>/dag.json                       the draft the canvas edits
+    dags/<owner object id>/<dag id>/deployed/v0003/dag.json        what was deployed, immutable
+    dags/<owner object id>/<dag id>/deployed/v0003/graph.py        the code the runtime loads
 
-azure mode: ADLS Gen2, every call made with the signed-in user's token. Storage
-enforces the rules: anyone in the read group may read, only a directory's owner
-may write. LocalStore imitates that rule so the UI can be exercised offline.
+azure mode: ADLS Gen2, every call made with the signed-in user's own token.
+Storage enforces the rules, not this code: anyone in the read group may read,
+only the owner of dags/<oid>/ may write below it. LocalStore imitates that rule
+so the UI can be exercised offline.
 """
 
 import shutil
 from pathlib import Path
 
-from . import obs, settings
+from shared import obs, settings
 
 
 class Forbidden(Exception):

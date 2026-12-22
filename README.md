@@ -1,73 +1,210 @@
 # langraph-canvas
 
-在画布上用 Prompt Box 和 Categorize Box 连出一张 DAG，平台把它自动变成 LangGraph 代码：可以当场 Test Run，Deploy 之后每天定时处理 Cosmos DB 里新增的 voice transcript，输出结构化的 insight，并往 LangSmith 写 trace。
+在画布上用 Prompt Box 和 Categorize Box 连出一张 DAG，平台把它变成 LangGraph 代码。画完可以当场 Test Run；Deploy 之后，这张 graph 成为 Container Apps 上的一个 endpoint，可以按 schedule 批量处理 Cosmos DB 里新增的 voice transcript，把 insight 写回 Cosmos，并往 LangSmith 写 trace。
 
-设计文档（架构图、业务流程、身份管理、hosting 方案、TPM 估算）：[`doc/design.html`](doc/design.html)，PDF 版 [`doc/design.pdf`](doc/design.pdf)。
+设计文档（架构图、业务流程、身份管理、hosting、价格对比、给 cloud team 的授权清单）：[`doc/design.html`](doc/design.html)，PDF 版 [`doc/design.pdf`](doc/design.pdf)。
+
+## 三个目录，三个角色
+
+```mermaid
+flowchart LR
+    User["用户浏览器"]
+    subgraph AS["appservice/ · App Service"]
+        Web["画布 + Test Run<br/>Deploy / Schedule / Jobs 页面"]
+    end
+    subgraph CA["container/ · Container Apps"]
+        API["API<br/>POST /run/owner/graph"]
+        Job["batch job<br/>每 5 分钟醒一次"]
+    end
+    Blob[("Blob Storage<br/>DAG 草稿 + 已部署的代码")]
+    PG[("Postgres<br/>已部署的 graph、schedule、运行记录")]
+    Cosmos[("Cosmos DB<br/>transcript 进，insight 出")]
+    LLM["Azure OpenAI / Foundry"]
+
+    User --> Web
+    Web -->|"以用户身份读写"| Blob
+    Web -->|"登记 graph<br/>写 schedule、排队"| PG
+    Web -->|"单条调用"| API
+    API --> PG
+    Job --> PG
+    API -->|"读代码"| Blob
+    Job -->|"读代码"| Blob
+    Job --> Cosmos
+    Web -->|"Test Run"| LLM
+    API --> LLM
+    Job --> LLM
+```
+
+| 目录 | 跑在哪 | 做什么 |
+|---|---|---|
+| `appservice/` | App Service | 用户打开的网站。画布、Test Run，以及 control plane：Deploy、建 schedule、手动触发、看每次运行的结果 |
+| `graph/` | 被上下两边 import | DAG JSON 的校验规则，和把 DAG 变成 LangGraph 代码的模板。App Service 用它生成代码和 Test Run，Container Apps 用它加载代码 |
+| `container/` | Container Apps | 真正连 Cosmos 跑数据的地方。一个 API（单条调用），一个定时醒来的 batch job（批量处理） |
+| `shared/` | 被上下两边 import | 配置、日志、Postgres 的表和读写函数 |
+
+App Service 和 Container Apps 不共用 image。Container Apps 的 image 里没有任何 graph：每次运行时先在 Postgres 里查这张 graph 当前的版本和代码位置，再从 Blob Storage 读代码。所以 Deploy 不需要 build image，也不需要重启，点完就生效。
+
+```
+appservice/
+  main.py            全部 HTTP 接口
+  auth.py            EasyAuth 身份 + 用 OBO 换用户自己的 token
+  dag_store.py       以用户身份读写 Blob Storage 里的 DAG
+  deploy.py          Deploy：生成代码 → 写 Blob → 登记到 Postgres
+  runtime.py         调 Container Apps 的 API、唤醒 batch job
+  static/            index.html（画布）、jobs.html（Jobs 页面）、common.js
+graph/
+  dagspec.py         DAG JSON 的格式和校验
+  codegen.py         DAG JSON → LangGraph 源码
+  templates/graph.py.j2
+  llm.py             生成的代码从这里拿模型
+  tracing.py         LangSmith 检查
+container/
+  api.py             POST /run/{owner}/{graph}
+  batch.py           batch job 入口
+  loader.py          Postgres 的一行 → Blob 里的代码 → 可运行的 module
+  cosmos.py          读 transcript、写 insight
+shared/
+  settings.py        全部环境变量
+  obs.py             日志（stdout + Application Insights）
+  db.py              Postgres 读写函数
+  schema.sql         表结构
+infra/
+  main.bicep         全部 Azure 资源，tier 参数分 basic / standard
+  pg_init.py         给两个 managed identity 建 Postgres role、建表、授权
+  seed_transcripts.py  往 Cosmos 放示例 transcript
+```
 
 ## 现状
 
 | 部分 | 状态 |
 |---|---|
-| 画布、DAG 校验、代码生成、Test Run、Deploy 打包、批处理 | 本地跑通，有自动化测试 |
-| Docker image（Web App、Job、API 共用一个） | 本地 build 和启动验证过 |
-| EasyAuth + OBO + ADLS、Cosmos、ACR build、更新 Container App | 代码已写，**没有在 Azure 上跑过** |
-| `infra/main.bicep` | 只做过本地编译，**没有 provision 过** |
+| 画布、代码生成、Test Run、Deploy、schedule、batch、失败重试 | 本地跑通，24 个自动化测试 |
+| Azure（basic 档） | 2026-12-21 部署到一个个人 subscription 并走通：SSO、OBO 写 Blob、Test Run、Deploy、单条调用、手动和定时批处理、Application Insights。只用一个账号、3 条 transcript 验证过，详见设计文档“验证到哪一步” |
+| standard 档 | 只做过 Bicep 编译，没有部署过 |
+| LangSmith | 还没有 API key，Azure 上暂时显式关闭（页面右上角会显示 `LangSmith OFF`） |
 
-本地模式用文件系统代替 Storage 和 Cosmos，用固定的本地身份，用假模型。它只能证明业务逻辑，证明不了认证和授权链路。
+本地模式用文件代替 Blob Storage 和 Cosmos，用固定的本地身份，默认用假模型。它证明业务逻辑，证明不了认证和授权。
 
 ## 本地运行
 
+需要 Docker（跑 Postgres）和 uv。
+
 ```bash
+docker compose up -d                       # 本地 Postgres，端口 5433
 uv sync
-LGC_MODE=local LGC_LLM_PROVIDER=fake uv run uvicorn lgc.web:app --port 8765
-# 打开 http://localhost:8765 ，左侧 New DAG，或者把示例存进去：
+set -a; source .env.example; set +a        # 本地配置，全部是非敏感值
+uv run python -m shared.db                 # 建表
+
+uv run uvicorn appservice.main:app --port 8765     # 终端 1：网站
+uv run uvicorn container.api:app --port 8001       # 终端 2：运行时 API
+```
+
+打开 http://localhost:8765 。左侧 New DAG，或者把示例存进去：
+
+```bash
 curl -X PUT localhost:8765/api/dags/service-quality \
   -H 'content-type: application/json' -d @samples/service-quality.dag.json
 ```
 
-假模型的行为：Prompt Box 把收到的内容截一段原样返回；Categorize Box 在输入里找 `pick:<category>`，找不到就选第一个 category。
+在画布上点 Deploy，然后到 Jobs 页面（右上角链接）：
 
-在画布上点 Deploy 之后，本地会把 build context 写到 `data/build/<tag>/`。用它跑一次批处理：
+- **Try**：用一段文字调用已部署的 graph，走的是运行时 API。
+- **Run now**：排一次批处理。本地没有定时器，自己跑一次 job：`uv run python -m container.batch`
+- 新部署的 graph 只处理部署之后到达的 transcript。本地要模拟“来了新数据”，执行 `touch samples/transcripts.jsonl` 再点 Run now；或者直接点 **Run last 24h**。
+
+假模型的行为：Prompt Box 把收到的内容截一段原样返回；Categorize Box 在输入里找 `pick:<category>`，找不到就选第一个 category。想在本地调真模型，把 `LGC_LLM_PROVIDER` 改成 `azure` 并设置 `AZURE_OPENAI_ENDPOINT`，用的是 `az login` 的身份。
+
+测试：`uv run pytest`（需要上面的 Postgres，测试用单独的 `lgc_test` 库）。
+
+## 部署到 Azure
+
+资源、role assignment、admin consent 全部在 `infra/main.bicep` 里。需要两轮，因为 Web App 和 Container Apps 要拉 image，而 image 要先有 ACR：
 
 ```bash
-LGC_MODE=local LGC_LLM_PROVIDER=fake LGC_ALLOW_NO_TRACING=1 \
-LGC_GRAPHS_DIR=data/build/$(cat data/build/current)/graphs \
-uv run python -m lgc.runner
-cat data/insights.jsonl
+RG=<resource group>;  az group create -n $RG -l <region>
+cp infra/example.bicepparam infra/dev.local.bicepparam     # 填 prefix、tier、几个 object id；*.local.bicepparam 不进 git
+
+# 第一轮：不带 image tag，建好除 Web App / Container Apps 以外的一切
+az deployment group create -g $RG -f infra/main.bicep -p infra/dev.local.bicepparam
+
+# build 并 push 两个 image
+TAG=$(date -u +%Y%m%d-%H%M);  ACR=<prefix>acr
+az acr login -n $ACR
+docker buildx build --platform linux/amd64 -f appservice/Dockerfile -t $ACR.azurecr.io/lgc-web:$TAG --push .
+docker buildx build --platform linux/amd64 -f container/Dockerfile  -t $ACR.azurecr.io/lgc-runtime:$TAG --push .
+
+# Postgres：建 role、建表、授权（以 Postgres 的 Entra admin 身份；先临时放行自己的 IP）
+uv run python infra/pg_init.py --host <prefix>-pg.postgres.database.azure.com --admin <admin 登录名> \
+  --web <prefix>-web-uai:<principal id> --runtime <prefix>-runtime-uai:<principal id>
+
+# 第二轮：带上 image tag，建 Web App、API、batch job
+LGC_IMAGE_TAG=$TAG az deployment group create -g $RG -f infra/main.bicep -p infra/dev.local.bicepparam
 ```
 
-不加 `LGC_ALLOW_NO_TRACING=1` 时，没有配置 LangSmith 会直接失败退出，这是有意的。
+之后发新版本只需要重复“build 并 push”和“第二轮”。
 
-测试：`uv run pytest`
+每次部署后必须做的检查：不带任何凭据访问网站，应该被拒绝。
 
-## 目录
-
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://<prefix>-web.azurewebsites.net/      # 期望 401（浏览器里是跳转登录），不能是 200
 ```
-src/lgc/
-  dagspec.py            DAG JSON 的格式和校验规则
-  codegen.py            DAG JSON → LangGraph 源码
-  templates/graph.py.j2 生成代码的模板
-  llm.py                生成的代码从这里拿模型（Azure 或假模型）
-  auth.py               EasyAuth 身份 + OBO 换 token
-  storage.py            以用户身份读写 ADLS；本地文件系统的替身
-  deploy.py             发布版本 → build image → 更新 Container App
-  runner.py             批处理入口（Container Apps Job）
-  serve.py              HTTP 调用入口（Container App）
-  web.py                Web App 的 API
-  static/index.html     画布
-infra/main.bicep        全部 Azure 资源
-samples/                示例 DAG 和 transcript
-doc/                    设计文档
-```
+
+第一次创建 Web App 之后这条检查失败过：登录配置是对的，但匿名请求拿到了页面，`az webapp restart` 之后才正常（记录在 `doc/pitfall/`）。数据接口当时没有受影响，因为应用代码自己也拒绝没有身份的请求。
+
+部署前先确认配额：新 subscription 可能在某些 region 没有 App Service 配额，或者建不出最小规格的 Postgres。参数 `appServiceLocation` 和 `postgresLocation` 可以把这两样单独放到别的 region。
+
+`tier=basic` 是能跑起来的最便宜配置，`tier=standard` 是在公司 subscription 里应该申请的配置；两档的差别和价格见设计文档。部署账号没有 `roleAssignments/write` 或不能做 admin consent 时，把 `deployRoleAssignments` / `grantAdminConsent` 设成 `false`，再把设计文档里的清单交给 cloud team。
+
+LangSmith：拿到 API key 后，放进 Key Vault 的 secret `langsmith-api-key`，把参数 `langsmithEnabled` 设成 `true` 再跑一次第二轮。
 
 ## 配置
 
-`LGC_MODE` 必须显式设成 `local` 或 `azure`，没有默认值。azure 模式下缺任何一项配置都会在启动时报错并指出是哪一项；请求里没有 EasyAuth 的身份 header 一律返回 401，不会退回到某个默认身份。完整的配置项见 `src/lgc/settings.py`，Azure 上的取值由 `infra/main.bicep` 写入。
+全部配置是环境变量，只在 `shared/settings.py` 一处读取；Azure 上的取值由 `infra/main.bicep` 写入。
 
-## 上 Azure 之前
+- `LGC_MODE` 必须显式设成 `local` 或 `azure`，没有默认值。
+- 缺任何一项必需的配置，进程启动时就报错并指出是哪一项。
+- azure 模式下，请求里没有 EasyAuth 的身份 header 一律返回 401，不会退回到某个默认身份。
+- LangSmith：要么配置好（`LANGSMITH_TRACING=true` + `LANGSMITH_API_KEY`），要么显式写 `LGC_ALLOW_NO_TRACING=1`。两者都没有，App Service、API、batch job 都拒绝启动。
 
-1. 先在真实租户里验证四件事（设计文档第 1 节）：OBO 加 FIC 能否换到 Storage token；设备合规的 Conditional Access 策略会不会挡 OBO；组超过 200 个的账号读写是否正常；Web App 的 Managed Identity 能否做 ACR build 和更新 Container App。
-2. 把设计文档第 4 节的授权清单交给 cloud team。Bicep 里的 role assignment 默认关闭（`deployRoleAssignments=false`）。
-3. 顺序：建 resource group → provision 一次（此时 Web App 和 Job 还拉不到 image）→ `az acr build -r <acr> -t lgc:<tag> .` → 往 Key Vault 放 `langsmith-api-key` → 用同一个 tag 再 provision 一次。
+## 日志
+
+每个关键动作打一行结构化日志，同时进 stdout 和 Application Insights。写法只有一种：
+
+```python
+obs.event("RUN.done", run=12, graph="stanley/service-quality", ok=4990, failed=10)
+obs.error("RUN.item", err, run=12, transcript="t-0042")     # 失败路径，带 stack trace
+```
+
+在 Application Insights 里，事件名在 `customDimensions.event`，每个字段在 `customDimensions.f_<字段名>`：
+
+```kusto
+// 最近一天哪些批处理有失败的 transcript
+traces
+| where timestamp > ago(1d) and customDimensions.event == "RUN.done" and toint(customDimensions.f_failed) > 0
+| project timestamp, graph = customDimensions.f_graph, ok = customDimensions.f_ok, failed = customDimensions.f_failed
+
+// 某一次运行里每条失败的原因
+traces | where customDimensions.event == "RUN.item" and customDimensions.f_run == "12"
+
+// 模型有没有被限流：对 Azure OpenAI 的调用里 429 的数量
+dependencies | where timestamp > ago(1d) and target contains "openai" | summarize count() by resultCode, bin(timestamp, 1h)
+```
+
+三个进程在 Application Insights 里的 `cloud_RoleName` 分别是 `lgc-web`、`lgc-api`、`lgc-batch`。HTTP 请求和对外调用（Azure OpenAI、Storage、Cosmos、LangSmith）由 OpenTelemetry 自动记录，代码里不用写。
+
+| 事件 | 谁打的 | 含义 |
+|---|---|---|
+| `BOOT` | 三个进程 | 启动，带模式、模型、是否开了 tracing |
+| `OBO` | App Service | 用用户的 token 换 Storage token，成功或失败（带 Entra 的错误码） |
+| `SAVE` / `DEPLOY` / `UNDEPLOY` | App Service | 保存草稿、部署、下线 |
+| `TESTRUN` | App Service | Test Run 的耗时和 token 数 |
+| `SCHEDULE.create` / `.toggle` / `.delete` | App Service | schedule 的增删改 |
+| `RUN.queue` / `JOB.start` | App Service | 手动触发：排队、唤醒 job |
+| `INVOKE` | App Service | 转发单条调用到运行时 API |
+| `BATCH.wake` / `BATCH.sleep` | batch job | 一次醒来：有几个到期的 schedule、跑了几个 run |
+| `GRAPH.load` | Container Apps | 从 Blob 加载了某个版本的代码 |
+| `RUN.start` / `RUN.done` / `RUN.item` / `RUN.failed` | batch job | 一次批处理的开始、结束（含计数和 token）、单条失败、整体失败 |
+| `API.run` | API | 一次单条调用 |
+| `HTTP.500` | App Service | 没有被处理的异常 |
 
 `html-upload-kmx/` 是上一个项目的参考副本，已被 `.gitignore` 排除，不属于这个仓库。

@@ -3,12 +3,12 @@
   "id": "service-quality",
   "name": "Service quality",
   "nodes": [
-    {"id": "n1", "type": "prompt", "name": "summary", "model": "gpt-4o-mini", "system": "You analyse call-centre transcripts.", "prompt": "Summarise this call in three sentences.\n\n{input}", "temperature": 0, "x": 40, "y": 180},
-    {"id": "n2", "type": "prompt", "name": "sentiment", "model": "gpt-4o-mini", "system": "", "prompt": "Is the customer happy, neutral or unhappy? Answer with one word and one reason.\n\n{transcript}", "temperature": 0, "x": 400, "y": 20},
-    {"id": "n3", "type": "prompt", "name": "agent_politeness", "model": "gpt-4o-mini", "system": "", "prompt": "Rate the agent's politeness from 1 to 5 with one reason.\n\n{transcript}", "temperature": 0, "x": 400, "y": 340},
-    {"id": "n4", "type": "categorize", "name": "is_complaint", "model": "gpt-4o-mini", "system": "", "prompt": "Based on these findings, is this call a complaint?\n\n{input}", "categories": ["yes", "no"], "temperature": 0, "x": 760, "y": 180},
-    {"id": "n5", "type": "prompt", "name": "escalation_note", "model": "gpt-4o", "system": "", "prompt": "Write a two-line escalation note for the supervisor.\n\n{input}", "temperature": 0.2, "x": 1120, "y": 20},
-    {"id": "n6", "type": "prompt", "name": "satisfaction", "model": "gpt-4o-mini", "system": "", "prompt": "In one line, what made this call go well?\n\n{input}", "temperature": 0, "x": 1120, "y": 340}
+    {"id": "n1", "type": "prompt", "name": "summary", "model": "gpt-4.1-mini", "system": "You analyse call-centre transcripts.", "prompt": "Summarise this call in three sentences.\n\n{input}", "temperature": 0, "x": 40, "y": 180},
+    {"id": "n2", "type": "prompt", "name": "sentiment", "model": "gpt-4.1-mini", "system": "", "prompt": "Is the customer happy, neutral or unhappy? Answer with one word and one reason.\n\n{transcript}", "temperature": 0, "x": 400, "y": 20},
+    {"id": "n3", "type": "prompt", "name": "agent_politeness", "model": "gpt-4.1-mini", "system": "", "prompt": "Rate the agent's politeness from 1 to 5 with one reason.\n\n{transcript}", "temperature": 0, "x": 400, "y": 340},
+    {"id": "n4", "type": "categorize", "name": "is_complaint", "model": "gpt-4.1-mini", "system": "", "prompt": "Based on these findings, is this call a complaint?\n\n{input}", "categories": ["yes", "no"], "temperature": 0, "x": 760, "y": 180},
+    {"id": "n5", "type": "prompt", "name": "escalation_note", "model": "gpt-4.1-mini", "system": "", "prompt": "Write a two-line escalation note for the supervisor.\n\n{input}", "temperature": 0.2, "x": 1120, "y": 20},
+    {"id": "n6", "type": "prompt", "name": "satisfaction", "model": "gpt-4.1-mini", "system": "", "prompt": "In one line, what made this call go well?\n\n{input}", "temperature": 0, "x": 1120, "y": 340}
   ],
   "edges": [
     {"source": "n1", "target": "n2"},

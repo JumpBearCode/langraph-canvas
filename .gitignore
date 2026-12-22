@@ -8,3 +8,7 @@ __pycache__/
 data/
 .pytest_cache/
 .DS_Store
+
+# Deployment parameters for one environment: names and ids of a real tenant.
+*.local.bicepparam
+*.local.json

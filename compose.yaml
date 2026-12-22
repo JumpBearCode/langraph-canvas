@@ -1,0 +1,14 @@
+# Local Postgres for development and tests:  docker compose up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lgc
+      POSTGRES_PASSWORD: lgc-local-only
+      POSTGRES_DB: lgc
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lgc"]
+      interval: 2s
+      retries: 15

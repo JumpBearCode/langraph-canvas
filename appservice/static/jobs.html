@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jobs · LangGraph Canvas</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#0f172a; }
+  header { display:flex; align-items:center; gap:10px; padding:0 12px; height:48px; border-bottom:1px solid #cbd5e1; background:#f8fafc; }
+  header .grow { flex:1; }
+  main { padding:8px 16px 40px; max-width:1300px; }
+  h3 { margin:22px 0 6px; }
+  h3 small { font-weight:400; color:#64748b; margin-left:8px; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:5px 10px; border-bottom:1px solid #e2e8f0; vertical-align:top; }
+  th { font-size:11px; text-transform:uppercase; color:#64748b; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  code { font:12px ui-monospace,Menlo,monospace; background:#f1f5f9; padding:1px 4px; border-radius:3px; }
+  button { font:inherit; padding:3px 9px; border:1px solid #94a3b8; background:#fff; border-radius:5px; cursor:pointer; }
+  button:hover { background:#f1f5f9; }
+  input, select, textarea { font:inherit; border:1px solid #cbd5e1; border-radius:4px; padding:3px 5px; }
+  .pill { font-size:11px; padding:1px 8px; border-radius:9px; background:#e2e8f0; white-space:nowrap; }
+  .pill.succeeded { background:#d1fae5; color:#047857; } .pill.failed { background:#fee2e2; color:#b91c1c; }
+  .pill.partial { background:#ffedd5; color:#c2410c; } .pill.running { background:#dbeafe; color:#1d4ed8; }
+  .pill.queued { background:#fef3c7; color:#b45309; }
+  .muted { color:#94a3b8; }
+  .err { color:#b91c1c; max-width:420px; overflow-wrap:anywhere; }
+  .form { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  #banner { position:fixed; left:50%; top:56px; transform:translateX(-50%); padding:7px 14px; border-radius:6px; background:#0f172a; color:#fff; display:none; max-width:70vw; z-index:9; white-space:pre-wrap; }
+  #banner.err { background:#b91c1c; }
+  dialog { width:min(820px,90vw); border:1px solid #94a3b8; border-radius:8px; }
+  dialog textarea { width:100%; height:140px; }
+  dialog pre { background:#f8fafc; border:1px solid #e2e8f0; padding:8px; max-height:300px; overflow:auto; white-space:pre-wrap; font:12px ui-monospace,Menlo,monospace; }
+</style>
+</head>
+<body>
+<header>
+  <b>LangGraph Canvas</b>
+  <a href="/">Canvas</a>
+  <b>Jobs</b>
+  <span class="grow"></span>
+  <span id="who" style="color:#64748b"></span>
+</header>
+<main>
+  <h3>Deployed graphs <small>Deploy from the canvas. Each one is an endpoint on the container side and can be scheduled.</small></h3>
+  <table><thead><tr><th>Graph</th><th>Version</th><th>Deployed</th><th>Endpoint</th><th></th></tr></thead><tbody id="graphs"></tbody></table>
+
+  <h3>Schedules <small>The batch job checks every 5 minutes, so a run starts within 5 minutes of its time.</small></h3>
+  <div class="form">
+    Run my graph <select id="sGraph"></select>
+    at <input id="sCron" value="0 8 * * *" size="12" title="cron: minute hour day month weekday">
+    in <select id="sZone"></select>
+    <button id="sAdd">Add schedule</button>
+    <span class="muted">cron: minute hour day month weekday. <code>0 8 * * *</code> = every day 08:00</span>
+  </div>
+  <table><thead><tr><th>Graph</th><th>Cron</th><th>Timezone</th><th>Next run</th><th>State</th><th></th></tr></thead><tbody id="schedules"></tbody></table>
+
+  <h3>Runs <small>Newest first. Refreshes every 10 seconds.</small></h3>
+  <table><thead><tr><th>#</th><th>Graph</th><th>Trigger</th><th>Status</th><th>Transcripts<br>ok / failed / found</th><th>Tokens in / out</th><th>Started</th><th>Took</th><th>Note</th></tr></thead><tbody id="runs"></tbody></table>
+</main>
+<div id="banner"></div>
+
+<dialog id="tryDialog">
+  <b>Run <code id="tryPath"></code> on one transcript</b>
+  <p class="muted">This calls the deployed graph on the container side, not the draft on the canvas.</p>
+  <textarea id="tryText" placeholder="Paste a transcript"></textarea>
+  <div class="form"><button id="tryRun">Run</button> <span id="tryStatus" class="muted"></span></div>
+  <pre id="tryOut"></pre>
+  <form method="dialog" style="text-align:right"><button>Close</button></form>
+</dialog>
+
+<script src="/static/common.js"></script>
+<script>
+let me = null, tryTarget = null;
+const when = iso => iso ? new Date(iso).toLocaleString() : '';
+const cell = (content, className) => make('td', { className: className || '' }, content ?? '');
+
+function took(run) {
+  if (!run.started_at) return '';
+  const seconds = Math.round((new Date(run.finished_at || Date.now()) - new Date(run.started_at)) / 1000);
+  return seconds < 90 ? seconds + 's' : Math.round(seconds / 60) + 'm';
+}
+
+const refresh = guard(async () => {
+  const [graphs, schedules, runs] = await Promise.all([api('GET', '/api/graphs'), api('GET', '/api/schedules'), api('GET', '/api/runs')]);
+
+  $('graphs').replaceChildren(...graphs.map(g => make('tr', null,
+    cell(`${g.owner}/${g.name}`), cell('v' + g.version), cell(when(g.deployed_at)), cell(make('code', { textContent: 'POST ' + g.run })),
+    cell(make('span', null,
+      make('button', { textContent: 'Try', onclick: () => openTry(g) }), ' ',
+      ...(g.mine ? [
+        make('button', { textContent: 'Run now', title: 'Process transcripts that arrived since the last run', onclick: guard(() => runNow(g.name)) }), ' ',
+        make('button', { textContent: 'Run last 24h', title: 'Also re-read everything from the last 24 hours', onclick: guard(() => runNow(g.name, 24)) }), ' ',
+        make('button', { textContent: 'Undeploy', onclick: guard(() => undeploy(g.name)) }),
+      ] : []))))));
+  if (!graphs.length) $('graphs').append(make('tr', null, make('td', { colSpan: 5, className: 'muted', textContent: 'Nothing deployed yet.' })));
+
+  const mine = graphs.filter(g => g.mine).map(g => g.name), keep = $('sGraph').value;
+  $('sGraph').replaceChildren(...mine.map(name => make('option', { value: name, textContent: name })));
+  if (mine.includes(keep)) $('sGraph').value = keep;
+
+  $('schedules').replaceChildren(...schedules.map(s => make('tr', null,
+    cell(`${s.owner_alias}/${s.graph_name}`), cell(make('code', { textContent: s.cron })), cell(s.timezone),
+    cell(s.enabled ? when(s.next_run_at) : ''), cell(make('span', { className: 'pill ' + (s.enabled ? 'succeeded' : ''), textContent: s.enabled ? 'on' : 'paused' })),
+    cell(s.mine ? make('span', null,
+      make('button', { textContent: s.enabled ? 'Pause' : 'Resume', onclick: guard(async () => { await api('PATCH', '/api/schedules/' + s.id, { enabled: !s.enabled }); refresh(); }) }), ' ',
+      make('button', { textContent: 'Delete', onclick: guard(async () => { await api('DELETE', '/api/schedules/' + s.id); refresh(); }) })) : ''))));
+  if (!schedules.length) $('schedules').append(make('tr', null, make('td', { colSpan: 6, className: 'muted', textContent: 'No schedules.' })));
+
+  $('runs').replaceChildren(...runs.map(r => make('tr', null,
+    cell(String(r.id)), cell(`${r.owner_alias}/${r.graph_name}${r.graph_version ? ' v' + r.graph_version : ''}`), cell(r.trigger),
+    cell(make('span', { className: 'pill ' + r.status, textContent: r.status })),
+    cell(r.status === 'queued' ? '' : `${r.ok} / ${r.failed} / ${r.found}`, 'num'),
+    cell(r.status === 'queued' ? '' : `${r.tokens_in.toLocaleString()} / ${r.tokens_out.toLocaleString()}`, 'num'),
+    cell(when(r.started_at) || 'queued ' + when(r.queued_at)), cell(took(r)), cell(r.error || '', 'err'))));
+  if (!runs.length) $('runs').append(make('tr', null, make('td', { colSpan: 9, className: 'muted', textContent: 'No runs yet.' })));
+});
+
+async function runNow(name, lookbackHours) {
+  const run = await api('POST', `/api/graphs/${name}/runs`, lookbackHours ? { lookback_hours: lookbackHours } : {});
+  banner(run.job_started ? `Run #${run.id} queued, job started.` : `Run #${run.id} queued. The job picks it up within 5 minutes.`);
+  refresh();
+}
+
+async function undeploy(name) {
+  await api('DELETE', '/api/graphs/' + name);
+  banner(`Undeployed ${name}`); refresh();
+}
+
+function openTry(graph) {
+  tryTarget = graph;
+  $('tryPath').textContent = 'POST ' + graph.run; $('tryOut').textContent = ''; $('tryStatus').textContent = '';
+  $('tryDialog').showModal();
+}
+
+$('tryRun').onclick = guard(async () => {
+  $('tryStatus').textContent = 'running…'; $('tryOut').textContent = '';
+  try {
+    const result = await api('POST', `/api/graphs/${tryTarget.owner}/${tryTarget.name}/invoke`, { transcript: $('tryText').value });
+    $('tryStatus').textContent = `v${result.version} · ${result.tokens_in} tokens in, ${result.tokens_out} out`;
+    $('tryOut').textContent = JSON.stringify(result.final, null, 2);
+  } catch (err) { $('tryStatus').textContent = 'failed'; throw err; }
+});
+
+$('sAdd').onclick = guard(async () => {
+  if (!$('sGraph').value) throw new Error('Deploy one of your DAGs first.');
+  await api('POST', '/api/schedules', { graph: $('sGraph').value, cron: $('sCron').value.trim(), timezone: $('sZone').value });
+  banner('Schedule added'); refresh();
+});
+
+const zones = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'UTC'];
+const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+[...new Set([local, ...zones])].forEach(z => $('sZone').append(make('option', { value: z, textContent: z })));
+
+guard(async () => {
+  const info = await api('GET', '/api/me');
+  me = info.user;
+  $('who').textContent = `${me.name} (${me.alias}) · ${info.mode}${info.llm === 'fake' ? ' · FAKE MODEL' : ''}${info.traced ? '' : ' · LangSmith OFF'}`;
+  refresh();
+  // Only while someone is looking: a forgotten background tab should not poll all night.
+  setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+})();
+</script>
+</body>
+</html>
