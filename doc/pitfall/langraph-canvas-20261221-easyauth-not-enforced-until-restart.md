@@ -34,6 +34,7 @@ langraph-canvas 第二轮部署刚成功：App Service（Linux，custom containe
 
 - 2026-12-21 · claude · fba7c8a2-0ead-4a69-8b53-fd8feb87a5fe · 部署后匿名探测 `/` 得到 200；回读 auth 配置正确；重启 Web App 后变成 401。之后的浏览器登录、OBO、Deploy、批处理全部在重启后的状态下验证。
 - 2026-12-21 · claude · fba7c8a2-0ead-4a69-8b53-fd8feb87a5fe · 发布第二个 image tag（同一个 Web App，只换 image）后不重启，连续 6 次匿名探测（约 2 分钟）：`/` 和 `/api/me` 全部是 401。说明这个现象出现在 Web App 首次创建之后，换版本重新部署时没有复现。
+- 2026-12-21 · claude · 67bddf43-f156-42cc-9892-7d5ad9b7d05c · 又做了两次只换 image 的重新部署（tag `20261222-0329`、`20261222-0342`），部署后不重启。匿名探测 `/`、`/jobs`、`/api/me`、`/static/*`、`/api/runs/{id}` 共 13 轮（两次合计约 4 分钟），全部 401。和上一条一致：现象只在 Web App 首次创建后出现过。根因仍未查。
 
 ## 根因
 

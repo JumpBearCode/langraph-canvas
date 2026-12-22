@@ -45,7 +45,8 @@ appservice/
   dag_store.py       以用户身份读写 Blob Storage 里的 DAG
   deploy.py          Deploy：生成代码 → 写 Blob → 登记到 Postgres
   runtime.py         调 Container Apps 的 API、唤醒 batch job
-  static/            index.html（画布）、jobs.html（Jobs 页面）、common.js
+  run_results.py     读一次 run 的结果（每个 box 的 output），给 run 页面用
+  static/            index.html（Canvas 和 Browse）、jobs.html（Jobs）、common.js 和 app.css（两个页面共用）
 graph/
   dagspec.py         DAG JSON 的格式和校验
   codegen.py         DAG JSON → LangGraph 源码
@@ -72,10 +73,10 @@ infra/
 
 | 部分 | 状态 |
 |---|---|
-| 画布、代码生成、Test Run、Deploy、schedule、batch、失败重试 | 本地跑通，24 个自动化测试 |
+| 画布、代码生成、Test Run、Deploy、schedule、batch、失败重试 | 本地跑通，25 个自动化测试 |
 | Azure（basic 档） | 2026-12-21 部署到一个个人 subscription 并走通：SSO、OBO 写 Blob、Test Run、Deploy、单条调用、手动和定时批处理、Application Insights。只用一个账号、3 条 transcript 验证过，详见设计文档“验证到哪一步” |
 | standard 档 | 只做过 Bicep 编译，没有部署过 |
-| LangSmith | 还没有 API key，Azure 上暂时显式关闭（页面右上角会显示 `LangSmith OFF`） |
+| LangSmith | 还没有 API key，Azure 上暂时显式关闭（页面上不显示这个状态，看 `/api/me` 返回的 `traced`） |
 
 本地模式用文件代替 Blob Storage 和 Cosmos，用固定的本地身份，默认用假模型。它证明业务逻辑，证明不了认证和授权。
 
@@ -93,18 +94,23 @@ uv run uvicorn appservice.main:app --port 8765     # 终端 1：网站
 uv run uvicorn container.api:app --port 8001       # 终端 2：运行时 API
 ```
 
-打开 http://localhost:8765 。左侧 New DAG，或者把示例存进去：
+打开 http://localhost:8765 。左侧 My DAGs 旁边点 New，或者把示例存进去：
 
 ```bash
 curl -X PUT localhost:8765/api/dags/service-quality \
   -H 'content-type: application/json' -d @samples/service-quality.dag.json
 ```
 
-在画布上点 Deploy，然后到 Jobs 页面（右上角链接）：
+在画布上点 Deploy，然后到左侧的 Jobs：
 
-- **Try**：用一段文字调用已部署的 graph，走的是运行时 API。
 - **Run now**：排一次批处理。本地没有定时器，自己跑一次 job：`uv run python -m container.batch`
-- 新部署的 graph 只处理部署之后到达的 transcript。本地要模拟“来了新数据”，执行 `touch samples/transcripts.jsonl` 再点 Run now；或者直接点 **Run last 24h**。
+- **点 graph**：看它的每次 run 和 schedule。schedule 用表单填（每天、每周几、每月几号、每 N 小时），不用写 cron。
+- **点 run**：看这次 run 实际跑的那版 DAG（只读）。左边选一条 transcript，点任意 box 看它对这条 transcript 的 output。
+- **Create job**：从自己的 DAG 建 job，没部署过的会先部署。
+
+左侧的 Browse 列出别人的 DAG，打开是只读的，Save a copy 存成自己的。
+
+- 新部署的 graph 只处理部署之后到达的 transcript。本地要模拟“来了新数据”，执行 `touch samples/transcripts.jsonl` 再点 Run now；或者进 graph 页面，点 Run now 旁边的箭头，选重读最近 24 小时。
 
 假模型的行为：Prompt Box 把收到的内容截一段原样返回；Categorize Box 在输入里找 `pick:<category>`，找不到就选第一个 category。想在本地调真模型，把 `LGC_LLM_PROVIDER` 改成 `azure` 并设置 `AZURE_OPENAI_ENDPOINT`，用的是 `az login` 的身份。
 

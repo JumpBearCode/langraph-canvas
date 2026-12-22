@@ -2,161 +2,632 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jobs · LangGraph Canvas</title>
+<link rel="stylesheet" href="/static/app.css?v=6">
 <style>
-  * { box-sizing: border-box; }
-  body { margin:0; font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#0f172a; }
-  header { display:flex; align-items:center; gap:10px; padding:0 12px; height:48px; border-bottom:1px solid #cbd5e1; background:#f8fafc; }
-  header .grow { flex:1; }
-  main { padding:8px 16px 40px; max-width:1300px; }
-  h3 { margin:22px 0 6px; }
-  h3 small { font-weight:400; color:#64748b; margin-left:8px; }
-  table { border-collapse:collapse; width:100%; }
-  th, td { text-align:left; padding:5px 10px; border-bottom:1px solid #e2e8f0; vertical-align:top; }
-  th { font-size:11px; text-transform:uppercase; color:#64748b; }
-  td.num { text-align:right; font-variant-numeric:tabular-nums; }
-  code { font:12px ui-monospace,Menlo,monospace; background:#f1f5f9; padding:1px 4px; border-radius:3px; }
-  button { font:inherit; padding:3px 9px; border:1px solid #94a3b8; background:#fff; border-radius:5px; cursor:pointer; }
-  button:hover { background:#f1f5f9; }
-  input, select, textarea { font:inherit; border:1px solid #cbd5e1; border-radius:4px; padding:3px 5px; }
-  .pill { font-size:11px; padding:1px 8px; border-radius:9px; background:#e2e8f0; white-space:nowrap; }
-  .pill.succeeded { background:#d1fae5; color:#047857; } .pill.failed { background:#fee2e2; color:#b91c1c; }
-  .pill.partial { background:#ffedd5; color:#c2410c; } .pill.running { background:#dbeafe; color:#1d4ed8; }
-  .pill.queued { background:#fef3c7; color:#b45309; }
-  .muted { color:#94a3b8; }
-  .err { color:#b91c1c; max-width:420px; overflow-wrap:anywhere; }
-  .form { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:6px 0; }
-  #banner { position:fixed; left:50%; top:56px; transform:translateX(-50%); padding:7px 14px; border-radius:6px; background:#0f172a; color:#fff; display:none; max-width:70vw; z-index:9; white-space:pre-wrap; }
-  #banner.err { background:#b91c1c; }
-  dialog { width:min(820px,90vw); border:1px solid #94a3b8; border-radius:8px; }
-  dialog textarea { width:100%; height:140px; }
-  dialog pre { background:#f8fafc; border:1px solid #e2e8f0; padding:8px; max-height:300px; overflow:auto; white-space:pre-wrap; font:12px ui-monospace,Menlo,monospace; }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); }
+  #top { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); flex: none; }
+  #top h1 { margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #top .crumb { color: var(--muted); font-size: 16px; }
+  #view { flex: 1; min-height: 0; display: flex; }
+  .pane { flex: 1; min-width: 0; overflow: auto; padding: 0 20px 24px; }
+  .pane > table:first-child { margin-top: 6px; }
+  .hint { color: var(--muted); padding: 12px 0 10px; }
+
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+  th { position: sticky; top: 0; z-index: 1; background: var(--surface); font-size: 11.5px; font-weight: 600; color: var(--muted); box-shadow: 0 1px 0 var(--line); }
+  th:first-child, td:first-child { padding-left: 4px; }
+  tbody tr:hover { background: #f8f9fb; }
+  tr.click { cursor: pointer; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.wrap { white-space: normal; overflow-wrap: anywhere; max-width: 380px; color: var(--bad); font-size: 12px; }
+  td.actions { text-align: right; }
+  td.empty { text-align: center; color: var(--muted); padding: 44px 0; white-space: normal; }
+  .gname { font-weight: 600; color: var(--accent); }
+  .dots { display: inline-flex; gap: 3px; vertical-align: middle; }
+  .dots i { width: 9px; height: 18px; border-radius: 2px; background: #dfe3e8; }
+  .dots i.succeeded { background: #2aa772; } .dots i.failed { background: #d9534a; }
+  .dots i.partial { background: #e0962a; } .dots i.running { background: #4b7fe0; } .dots i.queued { background: #e9c76a; }
+
+  /* graph detail: runs on the left, details + schedules on the right */
+  #detailSide { width: 340px; flex: none; border-left: 1px solid var(--line); overflow: auto; padding: 4px 18px 24px; background: #fcfcfd; }
+  #detailSide h4 { margin: 18px 0 8px; font-size: 13px; display: flex; align-items: center; }
+  #detailSide h4 span { flex: 1; }
+  #detailSide dl { margin: 0; display: grid; grid-template-columns: 84px 1fr; gap: 7px 8px; }
+  #detailSide dt { color: var(--muted); }
+  #detailSide dd { margin: 0; overflow-wrap: anywhere; }
+  .sched { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 10px 12px; margin-bottom: 8px; }
+  .sched .line1 { display: flex; align-items: flex-start; gap: 8px; }
+  .sched .line1 b { flex: 1; }
+  .sched .sub { color: var(--muted); font-size: 12px; margin: 3px 0 8px; }
+  .sched .acts { display: flex; gap: 6px; }
+  .nosched { color: var(--muted); border: 1px dashed var(--line-strong); border-radius: 8px; padding: 14px; text-align: center; }
+
+  /* schedule builder */
+  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; background: var(--surface); height: 28px; padding: 0 12px; cursor: pointer; font-weight: 500; }
+  .seg button + button { border-left: 1px solid var(--line-strong); }
+  .seg button.on { background: var(--accent-soft); color: var(--accent); }
+  .builder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .builder.off { opacity: .45; pointer-events: none; }
+  .days { display: flex; gap: 5px; }
+  .days button { width: 38px; height: 30px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); cursor: pointer; font-size: 12px; font-weight: 500; }
+  .days button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .summary { background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; display: flex; gap: 9px; align-items: flex-start; }
+  .summary svg { width: 16px; height: 16px; color: var(--accent); flex: none; margin-top: 1px; }
+  .summary small { display: block; color: var(--muted); margin-top: 2px; }
+  .check { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .radio { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+  /* one run: transcripts on the left, the DAG as it ran in the middle, one box's output on the right */
+  .meta { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .runpage { flex: 1; display: flex; min-width: 0; min-height: 0; }
+  .tlist { width: 240px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: #fcfcfd; min-height: 0; }
+  .tlist .thead { display: flex; align-items: baseline; gap: 8px; padding: 12px 14px 8px; }
+  .tlist input { margin: 0 12px 8px; }
+  .tlist .note { padding: 8px 14px; color: var(--muted); font-size: 12px; }
+  #titems { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 8px; }
+  .titem { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; cursor: pointer; font: 12px var(--mono); }
+  .titem i { width: 8px; height: 8px; border-radius: 50%; background: #2aa772; flex: none; }
+  .titem.failed i { background: #d9534a; }
+  .titem:hover { background: #eceef2; }
+  .titem.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .rmain { flex: 1; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) clamp(140px, 26vh, 280px); }
+  .rdock { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 10px 14px 14px; border-top: 1px solid var(--line); min-height: 0; }
+  .rdock > div { display: flex; flex-direction: column; gap: 5px; min-height: 0; min-width: 0; }
+  .rdock pre { flex: 1; min-height: 0; }
+  .rdock pre.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+  .cap { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .zoomer { position: absolute; left: 12px; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); cursor: default; }
+  .zoomer span { min-width: 44px; text-align: center; font-size: 12px; color: var(--muted); }
+  #nodePanel { width: 360px; flex: none; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+  #nodePanel .ihead { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--line); flex: none; }
+  #nodePanel .ihead b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #nodePanel .ibody { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
+  .outbox { white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--mono); background: var(--ok-soft); color: #0b5c3c; border-radius: 8px; padding: 10px 12px; margin: 0; }
+  .ro { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; color: var(--text); }
 </style>
 </head>
 <body>
-<header>
-  <b>LangGraph Canvas</b>
-  <a href="/">Canvas</a>
-  <b>Jobs</b>
-  <span class="grow"></span>
-  <span id="who" style="color:#64748b"></span>
-</header>
+<aside id="side"></aside>
 <main>
-  <h3>Deployed graphs <small>Deploy from the canvas. Each one is an endpoint on the container side and can be scheduled.</small></h3>
-  <table><thead><tr><th>Graph</th><th>Version</th><th>Deployed</th><th>Endpoint</th><th></th></tr></thead><tbody id="graphs"></tbody></table>
-
-  <h3>Schedules <small>The batch job checks every 5 minutes, so a run starts within 5 minutes of its time.</small></h3>
-  <div class="form">
-    Run my graph <select id="sGraph"></select>
-    at <input id="sCron" value="0 8 * * *" size="12" title="cron: minute hour day month weekday">
-    in <select id="sZone"></select>
-    <button id="sAdd">Add schedule</button>
-    <span class="muted">cron: minute hour day month weekday. <code>0 8 * * *</code> = every day 08:00</span>
-  </div>
-  <table><thead><tr><th>Graph</th><th>Cron</th><th>Timezone</th><th>Next run</th><th>State</th><th></th></tr></thead><tbody id="schedules"></tbody></table>
-
-  <h3>Runs <small>Newest first. Refreshes every 10 seconds.</small></h3>
-  <table><thead><tr><th>#</th><th>Graph</th><th>Trigger</th><th>Status</th><th>Transcripts<br>ok / failed / found</th><th>Tokens in / out</th><th>Started</th><th>Took</th><th>Note</th></tr></thead><tbody id="runs"></tbody></table>
+  <div id="top"></div>
+  <div id="view"></div>
 </main>
-<div id="banner"></div>
 
-<dialog id="tryDialog">
-  <b>Run <code id="tryPath"></code> on one transcript</b>
-  <p class="muted">This calls the deployed graph on the container side, not the draft on the canvas.</p>
-  <textarea id="tryText" placeholder="Paste a transcript"></textarea>
-  <div class="form"><button id="tryRun">Run</button> <span id="tryStatus" class="muted"></span></div>
-  <pre id="tryOut"></pre>
-  <form method="dialog" style="text-align:right"><button>Close</button></form>
+<dialog id="schedDialog">
+  <div class="dhead"><h3 id="schedTitle">Add schedule</h3></div>
+  <div class="dbody">
+    <label class="field"><span>Graph</span><select id="sGraph" class="input"></select><small id="sGraphNote"></small></label>
+    <div class="field" id="sTriggerWrap"><span>Trigger</span>
+      <div><span class="seg"><button type="button" id="sTrigOn">Scheduled</button><button type="button" id="sTrigOff">Manual only</button></span></div></div>
+    <div id="sWhen" style="display:grid;gap:14px">
+    <div class="field">
+      <span>Schedule</span>
+      <div id="builder" class="builder">
+        <span>Every</span>
+        <select id="sN" class="input"></select>
+        <select id="sUnit" class="input">
+          <option value="minutes">minutes</option><option value="hours">hours</option>
+          <option value="day">day</option><option value="week">week</option><option value="month">month</option>
+        </select>
+        <span id="sDomWrap">on day <select id="sDom" class="input"></select></span>
+        <span id="sDaysWrap">on <span id="sDays" class="days" style="display:inline-flex;vertical-align:middle"></span></span>
+        <span id="sTimeWrap">at <select id="sHour" class="input"></select> : <select id="sMinute" class="input"></select></span>
+        <span id="sPastWrap">at minute <select id="sPast" class="input"></select></span>
+      </div>
+    </div>
+    <label class="field"><span>Timezone</span><select id="sZone" class="input"></select></label>
+    <label class="check"><input id="sRaw" type="checkbox"> Show cron syntax</label>
+    <label class="field" id="sCronWrap" hidden><input id="sCron" class="input mono" spellcheck="false">
+      <small>Five fields: minute hour day-of-month month day-of-week. While this box is shown, it is what gets saved.</small></label>
+    <div class="summary"><span id="sIcon"></span><div><b id="sSummary"></b><small>The batch job checks every 5 minutes, so a run starts within 5 minutes of its time.</small></div></div>
+    </div>
+  </div>
+  <div class="dfoot"><button class="btn" type="button" id="sCancel">Cancel</button><button class="btn primary" type="button" id="sSave">Save</button></div>
 </dialog>
 
-<script src="/static/common.js"></script>
+<dialog id="runDialog">
+  <div class="dhead"><h3>Run <span id="runName"></span> with options</h3></div>
+  <div class="dbody">
+    <div>
+      <label class="radio"><input type="radio" name="runMode" value="new" checked> Only transcripts that arrived since the last run</label>
+      <label class="radio"><input type="radio" name="runMode" value="back"> Also re-read everything from the last
+        <input id="runHours" class="input" type="number" min="1" max="2160" value="24" style="width:76px"> hours</label>
+    </div>
+  </div>
+  <div class="dfoot"><button class="btn" type="button" id="runCancel">Cancel</button><button class="btn primary" type="button" id="runGo">Run now</button></div>
+</dialog>
+
+<script src="/static/common.js?v=6"></script>
 <script>
-let me = null, tryTarget = null;
-const when = iso => iso ? new Date(iso).toLocaleString() : '';
+let me = null, graphs = [], schedules = [], runs = [];
+
+const when = iso => iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
 const cell = (content, className) => make('td', { className: className || '' }, content ?? '');
+const head = (...labels) => make('thead', null, make('tr', null, ...labels.map(l => make('th', { textContent: l.replace(/^#/, ''), className: l.startsWith('#') ? 'num' : '' }))));
+const key = g => `${g.owner}/${g.name}`;
+const runsOf = g => runs.filter(r => r.owner_alias === g.owner && r.graph_name === g.name);
+const schedulesOf = g => schedules.filter(s => s.owner_alias === g.owner && s.graph_name === g.name);
 
 function took(run) {
   if (!run.started_at) return '';
   const seconds = Math.round((new Date(run.finished_at || Date.now()) - new Date(run.started_at)) / 1000);
-  return seconds < 90 ? seconds + 's' : Math.round(seconds / 60) + 'm';
+  return seconds < 90 ? seconds + 's' : seconds < 5400 ? Math.round(seconds / 60) + 'm' : (seconds / 3600).toFixed(1) + 'h';
 }
 
-const refresh = guard(async () => {
-  const [graphs, schedules, runs] = await Promise.all([api('GET', '/api/graphs'), api('GET', '/api/schedules'), api('GET', '/api/runs')]);
+// ---- schedules: a small form on top, a five-field cron underneath ----
+// The backend stores cron. The form writes one of a handful of shapes, and
+// parseCron reads the same shapes back so a saved schedule can be shown in
+// words and edited. Anything else is shown as raw cron.
+const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+const pad = n => String(n).padStart(2, '0');
+const isNum = (s, lo, hi) => /^\d+$/.test(s) && +s >= lo && +s <= hi;
 
-  $('graphs').replaceChildren(...graphs.map(g => make('tr', null,
-    cell(`${g.owner}/${g.name}`), cell('v' + g.version), cell(when(g.deployed_at)), cell(make('code', { textContent: 'POST ' + g.run })),
-    cell(make('span', null,
-      make('button', { textContent: 'Try', onclick: () => openTry(g) }), ' ',
-      ...(g.mine ? [
-        make('button', { textContent: 'Run now', title: 'Process transcripts that arrived since the last run', onclick: guard(() => runNow(g.name)) }), ' ',
-        make('button', { textContent: 'Run last 24h', title: 'Also re-read everything from the last 24 hours', onclick: guard(() => runNow(g.name, 24)) }), ' ',
-        make('button', { textContent: 'Undeploy', onclick: guard(() => undeploy(g.name)) }),
-      ] : []))))));
-  if (!graphs.length) $('graphs').append(make('tr', null, make('td', { colSpan: 5, className: 'muted', textContent: 'Nothing deployed yet.' })));
+function toCron(f) {
+  if (f.unit === 'minutes') return `*/${f.n} * * * *`;
+  if (f.unit === 'hours') return `${f.minute} ${f.n === 1 ? '*' : '*/' + f.n} * * *`;
+  if (f.unit === 'day') return `${f.minute} ${f.hour} * * *`;
+  if (f.unit === 'week') return `${f.minute} ${f.hour} * * ${DAYS.map(d => d[0]).filter(d => f.days.includes(d)).join(',')}`;
+  return `${f.minute} ${f.hour} ${f.dom} * *`;
+}
 
-  const mine = graphs.filter(g => g.mine).map(g => g.name), keep = $('sGraph').value;
-  $('sGraph').replaceChildren(...mine.map(name => make('option', { value: name, textContent: name })));
-  if (mine.includes(keep)) $('sGraph').value = keep;
+function parseCron(cron) {
+  const p = cron.trim().split(/\s+/);
+  if (p.length !== 5 || p[3] !== '*') return null;
+  const [m, h, dom, , dow] = p, base = { n: 1, minute: 0, hour: 8, days: [1], dom: 1 };
+  const step = (s, hi) => { const x = /^\*\/(\d+)$/.exec(s); return x && +x[1] >= 1 && +x[1] <= hi ? +x[1] : null; };
+  if (dom === '*' && dow === '*') {
+    if (h === '*' && step(m, 59)) return { ...base, unit: 'minutes', n: step(m, 59) };
+    if (!isNum(m, 0, 59)) return null;
+    if (h === '*') return { ...base, unit: 'hours', n: 1, minute: +m };
+    if (step(h, 23)) return { ...base, unit: 'hours', n: step(h, 23), minute: +m };
+    if (isNum(h, 0, 23)) return { ...base, unit: 'day', minute: +m, hour: +h };
+    return null;
+  }
+  if (!isNum(m, 0, 59) || !isNum(h, 0, 23)) return null;
+  if (dom === '*' && /^[0-7](,[0-7])*$/.test(dow)) return { ...base, unit: 'week', minute: +m, hour: +h, days: [...new Set(dow.split(',').map(d => +d % 7))] };
+  if (dow === '*' && isNum(dom, 1, 31)) return { ...base, unit: 'month', minute: +m, hour: +h, dom: +dom };
+  return null;
+}
 
-  $('schedules').replaceChildren(...schedules.map(s => make('tr', null,
-    cell(`${s.owner_alias}/${s.graph_name}`), cell(make('code', { textContent: s.cron })), cell(s.timezone),
-    cell(s.enabled ? when(s.next_run_at) : ''), cell(make('span', { className: 'pill ' + (s.enabled ? 'succeeded' : ''), textContent: s.enabled ? 'on' : 'paused' })),
-    cell(s.mine ? make('span', null,
-      make('button', { textContent: s.enabled ? 'Pause' : 'Resume', onclick: guard(async () => { await api('PATCH', '/api/schedules/' + s.id, { enabled: !s.enabled }); refresh(); }) }), ' ',
-      make('button', { textContent: 'Delete', onclick: guard(async () => { await api('DELETE', '/api/schedules/' + s.id); refresh(); }) })) : ''))));
-  if (!schedules.length) $('schedules').append(make('tr', null, make('td', { colSpan: 6, className: 'muted', textContent: 'No schedules.' })));
+function describe(cron) {
+  const f = parseCron(cron);
+  if (!f) return null;
+  const at = `${pad(f.hour)}:${pad(f.minute)}`;
+  if (f.unit === 'minutes') return `Every ${f.n} minutes`;
+  if (f.unit === 'hours') return f.n === 1 ? `Every hour at :${pad(f.minute)}` : `Every ${f.n} hours at :${pad(f.minute)}`;
+  if (f.unit === 'day') return `Every day at ${at}`;
+  if (f.unit === 'month') return `Every month on day ${f.dom} at ${at}`;
+  const names = DAYS.filter(d => f.days.includes(d[0])).map(d => d[1]);
+  if (names.length === 7) return `Every day at ${at}`;
+  return `Every ${names.join(' ') === 'Mon Tue Wed Thu Fri' ? 'weekday' : names.join(', ')} at ${at}`;
+}
 
-  $('runs').replaceChildren(...runs.map(r => make('tr', null,
-    cell(String(r.id)), cell(`${r.owner_alias}/${r.graph_name}${r.graph_version ? ' v' + r.graph_version : ''}`), cell(r.trigger),
-    cell(make('span', { className: 'pill ' + r.status, textContent: r.status })),
-    cell(r.status === 'queued' ? '' : `${r.ok} / ${r.failed} / ${r.found}`, 'num'),
-    cell(r.status === 'queued' ? '' : `${r.tokens_in.toLocaleString()} / ${r.tokens_out.toLocaleString()}`, 'num'),
-    cell(when(r.started_at) || 'queued ' + when(r.queued_at)), cell(took(r)), cell(r.error || '', 'err'))));
-  if (!runs.length) $('runs').append(make('tr', null, make('td', { colSpan: 9, className: 'muted', textContent: 'No runs yet.' })));
+const sched = { form: null, editing: null, graph: null, create: false, manual: false, mine: [] };
+
+function options(select, values, label, current) {
+  if (current !== undefined && !values.includes(current)) values = [...values, current].sort((a, b) => a - b);
+  select.replaceChildren(...values.map(v => make('option', { value: v, textContent: label ? label(v) : v })));
+  if (current !== undefined) select.value = current;
+}
+
+// Form state -> controls. Called after every change, so only the fields that apply are visible.
+function paintSchedule() {
+  const f = sched.form, raw = $('sRaw').checked;
+  $('sTriggerWrap').hidden = !sched.create;
+  $('sTrigOn').className = sched.manual ? '' : 'on'; $('sTrigOff').className = sched.manual ? 'on' : '';
+  $('sWhen').hidden = sched.manual;
+  if (sched.create) {
+    // A job is a deployed graph. Creating one deploys the chosen DAG if it is not deployed yet, and adds the schedule.
+    const pick = sched.mine.find(d => d.id === $('sGraph').value);
+    $('sGraphNote').textContent = !pick ? 'You have no DAGs yet. Draw and save one on the Canvas first.'
+      : pick.deployed_version ? `Already deployed as v${pick.deployed_version}.${sched.manual ? ' It is a job already; pick Scheduled to add a schedule.' : ' The schedule is added to it.'}`
+      : 'Not deployed yet. Creating the job deploys it as v1.';
+    $('sSave').disabled = !pick || (!!pick.deployed_version && sched.manual);
+  }
+  $('sUnit').value = f.unit;
+  const counted = f.unit === 'minutes' || f.unit === 'hours';
+  $('sN').hidden = !counted;
+  if (counted) options($('sN'), f.unit === 'minutes' ? [5, 10, 15, 20, 30] : [1, 2, 3, 4, 6, 8, 12], null, f.n);
+  $('sUnit').options[1].textContent = f.unit === 'hours' && f.n === 1 ? 'hour' : 'hours';
+  $('sPastWrap').hidden = f.unit !== 'hours';
+  $('sTimeWrap').hidden = counted;
+  $('sDaysWrap').hidden = f.unit !== 'week';
+  $('sDomWrap').hidden = f.unit !== 'month';
+  const minutes = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+  options($('sHour'), [...Array(24).keys()], pad, f.hour);
+  options($('sMinute'), minutes, pad, f.minute);
+  options($('sPast'), minutes, pad, f.minute);
+  options($('sDom'), [...Array(31).keys()].map(i => i + 1), null, f.dom);
+  $('sDays').replaceChildren(...DAYS.map(([n, label]) => make('button', { type: 'button', textContent: label, className: f.days.includes(n) ? 'on' : '',
+    onclick: () => { f.days = f.days.includes(n) ? f.days.filter(d => d !== n) : [...f.days, n]; paintSchedule(); } })));
+  $('builder').classList.toggle('off', raw);
+  $('sCronWrap').hidden = !raw;
+  if (!raw) $('sCron').value = toCron(f);
+  const cron = $('sCron').value.trim(), words = describe(cron);
+  let text = words ? `${words}, ${$('sZone').value} time` : `Custom cron: ${cron}`;
+  if (!raw && f.unit === 'week' && !f.days.length) text = 'Pick at least one day of the week';
+  if (!raw && f.unit === 'month' && f.dom > 28) text += ` (months without a day ${f.dom} are skipped)`;
+  $('sSummary').textContent = text;
+}
+
+function openSchedule(graph, existing) {
+  Object.assign(sched, { graph, editing: existing || null, create: false, manual: false });
+  const parsed = existing && parseCron(existing.cron);
+  sched.form = parsed || { unit: 'day', n: 1, minute: 0, hour: 8, days: [1], dom: 1 };
+  $('schedTitle').textContent = existing ? 'Edit schedule' : 'Add schedule';
+  $('sSave').textContent = 'Save'; $('sSave').disabled = false;
+  $('sGraph').replaceChildren(make('option', { textContent: graph.name })); $('sGraph').disabled = true; $('sGraphNote').textContent = '';
+  $('sRaw').checked = !!existing && !parsed;
+  if (existing) { $('sCron').value = existing.cron; if (![...$('sZone').options].some(o => o.value === existing.timezone)) $('sZone').append(make('option', { value: existing.timezone, textContent: existing.timezone })); $('sZone').value = existing.timezone; }
+  paintSchedule();
+  $('schedDialog').showModal();
+}
+
+// "Create job": only from the caller's own DAGs.
+const openCreate = guard(async () => {
+  sched.mine = (await api('GET', '/api/dags')).filter(d => d.mine);
+  Object.assign(sched, { graph: null, editing: null, create: true, manual: false, form: { unit: 'day', n: 1, minute: 0, hour: 8, days: [1], dom: 1 } });
+  $('schedTitle').textContent = 'Create job'; $('sSave').textContent = 'Create';
+  $('sGraph').disabled = false; $('sRaw').checked = false;
+  $('sGraph').replaceChildren(...sched.mine.map(d => make('option', { value: d.id, textContent: d.id + (d.deployed_version ? `  (deployed v${d.deployed_version})` : '') })));
+  const fresh = sched.mine.find(d => !d.deployed_version);
+  if (fresh) $('sGraph').value = fresh.id;
+  paintSchedule();
+  $('schedDialog').showModal();
+});
+$('sGraph').onchange = () => paintSchedule();
+$('sTrigOn').onclick = () => { sched.manual = false; paintSchedule(); };
+$('sTrigOff').onclick = () => { sched.manual = true; paintSchedule(); };
+
+$('sUnit').onchange = () => {
+  const f = sched.form; f.unit = $('sUnit').value;
+  f.n = f.unit === 'minutes' ? 15 : 1;
+  paintSchedule();
+};
+$('sN').onchange = () => { sched.form.n = +$('sN').value; paintSchedule(); };
+$('sHour').onchange = () => { sched.form.hour = +$('sHour').value; paintSchedule(); };
+$('sMinute').onchange = () => { sched.form.minute = +$('sMinute').value; paintSchedule(); };
+$('sPast').onchange = () => { sched.form.minute = +$('sPast').value; paintSchedule(); };
+$('sDom').onchange = () => { sched.form.dom = +$('sDom').value; paintSchedule(); };
+$('sZone').onchange = paintSchedule;
+$('sCron').oninput = paintSchedule;
+$('sRaw').onchange = () => {
+  // Leaving cron mode: carry a hand-written cron back into the form when it is one of the shapes the form can show.
+  if (!$('sRaw').checked) {
+    const parsed = parseCron($('sCron').value);
+    if (parsed) sched.form = parsed;
+    else if ($('sCron').value.trim() !== toCron(sched.form)) { $('sRaw').checked = true; banner('This cron cannot be shown in the form. Edit it as cron, or clear it first.', true); }
+  }
+  paintSchedule();
+};
+$('sCancel').onclick = () => $('schedDialog').close();
+$('sSave').onclick = guard(async () => {
+  const f = sched.form, raw = $('sRaw').checked;
+  if (!sched.manual && !raw && f.unit === 'week' && !f.days.length) throw new Error('Pick at least one day of the week.');
+  if (sched.create) {
+    const pick = sched.mine.find(d => d.id === $('sGraph').value);
+    if (!pick.deployed_version) await api('POST', `/api/dags/${pick.id}/deploy`, await api('GET', `/api/dags/${me.oid}/${pick.id}`));
+    if (!sched.manual) await api('POST', '/api/schedules', { graph: pick.id, cron: $('sCron').value.trim(), timezone: $('sZone').value });
+    $('schedDialog').close();
+    banner(`Job ${pick.id} created`);
+    await refresh();
+    location.hash = `#/g/${me.alias}/${pick.id}`;
+    return;
+  }
+  const body = { graph: sched.graph.name, cron: $('sCron').value.trim(), timezone: $('sZone').value };
+  const old = sched.editing;
+  if (old && old.cron === body.cron && old.timezone === body.timezone) return $('schedDialog').close();
+  // There is no "update schedule" call: add the new one first, so a rejected cron leaves the old schedule in place.
+  const created = await api('POST', '/api/schedules', body);
+  if (old) {
+    await api('DELETE', '/api/schedules/' + old.id);
+    if (!old.enabled) await api('PATCH', '/api/schedules/' + created.id, { enabled: false });
+  }
+  $('schedDialog').close();
+  banner(old ? 'Schedule updated' : 'Schedule added'); refresh();
 });
 
-async function runNow(name, lookbackHours) {
-  const run = await api('POST', `/api/graphs/${name}/runs`, lookbackHours ? { lookback_hours: lookbackHours } : {});
+function scheduleText(s) { return describe(s.cron) || s.cron; }
+
+// ---- actions ----
+async function runNow(graph, lookbackHours) {
+  const run = await api('POST', `/api/graphs/${graph.name}/runs`, lookbackHours ? { lookback_hours: lookbackHours } : {});
   banner(run.job_started ? `Run #${run.id} queued, job started.` : `Run #${run.id} queued. The job picks it up within 5 minutes.`);
   refresh();
 }
 
-async function undeploy(name) {
-  await api('DELETE', '/api/graphs/' + name);
-  banner(`Undeployed ${name}`); refresh();
-}
-
-function openTry(graph) {
-  tryTarget = graph;
-  $('tryPath').textContent = 'POST ' + graph.run; $('tryOut').textContent = ''; $('tryStatus').textContent = '';
-  $('tryDialog').showModal();
-}
-
-$('tryRun').onclick = guard(async () => {
-  $('tryStatus').textContent = 'running…'; $('tryOut').textContent = '';
-  try {
-    const result = await api('POST', `/api/graphs/${tryTarget.owner}/${tryTarget.name}/invoke`, { transcript: $('tryText').value });
-    $('tryStatus').textContent = `v${result.version} · ${result.tokens_in} tokens in, ${result.tokens_out} out`;
-    $('tryOut').textContent = JSON.stringify(result.final, null, 2);
-  } catch (err) { $('tryStatus').textContent = 'failed'; throw err; }
+let runTarget = null;
+function openRun(graph) { runTarget = graph; $('runName').textContent = graph.name; $('runDialog').showModal(); }
+$('runHours').onfocus = () => { document.querySelector('input[name=runMode][value=back]').checked = true; };
+$('runCancel').onclick = () => $('runDialog').close();
+$('runGo').onclick = guard(async () => {
+  const back = document.querySelector('input[name=runMode]:checked').value === 'back', hours = Number($('runHours').value);
+  if (back && !(Number.isInteger(hours) && hours >= 1 && hours <= 2160)) throw new Error('Hours must be a whole number between 1 and 2160.');
+  $('runDialog').close();
+  await runNow(runTarget, back ? hours : undefined);
 });
 
-$('sAdd').onclick = guard(async () => {
-  if (!$('sGraph').value) throw new Error('Deploy one of your DAGs first.');
-  await api('POST', '/api/schedules', { graph: $('sGraph').value, cron: $('sCron').value.trim(), timezone: $('sZone').value });
-  banner('Schedule added'); refresh();
+async function undeploy(graph) {
+  const count = schedulesOf(graph).length;
+  if (!await confirmDialog(`Undeploy ${graph.name}?`, `Its endpoint stops answering${count ? ` and its ${count} schedule${count > 1 ? 's' : ''} will no longer run` : ''}. The draft on the canvas is kept, so it can be deployed again.`, 'Undeploy')) return;
+  await api('DELETE', '/api/graphs/' + graph.name);
+  banner(`Undeployed ${graph.name}`);
+  location.hash = '';
+  refresh();
+}
+
+const runButton = graph => button('Run now', 'sm', guard(() => runNow(graph)), 'play');
+const runSplit = graph => make('span', { className: 'split' },
+  button('Run now', 'primary', guard(() => runNow(graph)), 'play'),
+  make('button', { className: 'btn primary', type: 'button', title: 'Run with options', onclick: () => openRun(graph) }, icon('chevron')));
+
+// ---- views ----
+const statusPill = r => make('span', { className: 'pill ' + r.status, textContent: r.status[0].toUpperCase() + r.status.slice(1) });
+
+function runsTable(g) {
+  const rows = runsOf(g).map(r => make('tr', { className: 'click', onclick: () => { location.hash = `#/g/${key(g)}/r/${r.id}`; } },
+    cell(make('span', { className: 'gname', textContent: '#' + r.id })),
+    cell(statusPill(r)),
+    cell(when(r.started_at) || make('span', { className: 'muted', textContent: 'queued ' + when(r.queued_at) })),
+    cell(took(r)),
+    cell(r.trigger === 'schedule' ? 'Schedule' : 'Manual'),
+    cell(r.graph_version ? 'v' + r.graph_version : ''),
+    cell(r.status === 'queued' ? '' : `${r.ok} / ${r.failed} / ${r.found}`, 'num')));
+  if (!rows.length) rows.push(make('tr', null, make('td', { colSpan: 7, className: 'empty', textContent: 'No runs yet.' })));
+  return make('table', null, head('Run', 'Status', 'Started', 'Duration', 'Trigger', 'Version', '#OK / failed / found'), make('tbody', null, ...rows));
+}
+
+function graphsView() {
+  const rows = graphs.map(g => {
+    const mine = schedulesOf(g), recent = runsOf(g).slice(0, 8).reverse(), last = runsOf(g)[0];
+    const active = mine.filter(s => s.enabled);
+    const schedCell = !mine.length ? make('span', { className: 'faint', textContent: 'None' })
+      : make('span', null, scheduleText(active[0] || mine[0]), !active.length ? ' (paused)' : '', mine.length > 1 ? make('span', { className: 'muted', textContent: ` +${mine.length - 1}` }) : '');
+    return make('tr', { className: 'click', onclick: ev => { if (!ev.target.closest('button')) location.hash = `#/g/${key(g)}`; } },
+      cell(make('span', { className: 'gname', textContent: g.name })),
+      cell(g.owner_name || g.owner),
+      cell('v' + g.version),
+      cell(schedCell),
+      cell(recent.length ? make('span', { className: 'dots' }, ...recent.map(r => make('i', { className: r.status, title: `#${r.id} ${r.status}` }))) : make('span', { className: 'faint', textContent: 'No runs' })),
+      cell(last ? when(last.started_at || last.queued_at) : ''),
+      cell(g.mine && runButton(g), 'actions'));
+  });
+  if (!rows.length) rows.push(make('tr', null, make('td', { colSpan: 7, className: 'empty', textContent: 'No jobs yet. Create one from one of your DAGs.' })));
+  return make('div', { className: 'pane' },
+    make('table', null, head('Name', 'Owner', 'Version', 'Schedule', 'Recent runs', 'Last run', ''), make('tbody', null, ...rows)));
+}
+
+function detailView(g) {
+  const list = schedulesOf(g);
+  const cards = list.map(s => make('div', { className: 'sched' },
+    make('div', { className: 'line1' }, make('b', { textContent: scheduleText(s) }), make('span', { className: 'pill ' + (s.enabled ? 'on' : ''), textContent: s.enabled ? 'Active' : 'Paused' })),
+    make('div', { className: 'sub', textContent: `${s.timezone}${s.enabled ? ' · next ' + when(s.next_run_at) : ''}` }),
+    s.mine && make('div', { className: 'acts' },
+      button(s.enabled ? 'Pause' : 'Resume', 'sm', guard(async () => { await api('PATCH', '/api/schedules/' + s.id, { enabled: !s.enabled }); refresh(); })),
+      button('Edit', 'sm', () => openSchedule(g, s)),
+      button('Delete', 'sm danger', guard(async () => {
+        if (!await confirmDialog('Delete this schedule?', `${scheduleText(s)} (${s.timezone}) will stop running ${g.name}.`, 'Delete')) return;
+        await api('DELETE', '/api/schedules/' + s.id); refresh();
+      })))));
+  const side = make('div', { id: 'detailSide' },
+    make('h4', null, make('span', { textContent: 'Details' })),
+    make('dl', null,
+      make('dt', { textContent: 'Owner' }), make('dd', { textContent: g.owner_name || g.owner }),
+      make('dt', { textContent: 'Version' }), make('dd', { textContent: 'v' + g.version }),
+      make('dt', { textContent: 'Deployed' }), make('dd', { textContent: when(g.deployed_at) }),
+      make('dt', { textContent: 'Endpoint' }), make('dd', null, make('code', { textContent: 'POST ' + g.run }))),
+    make('h4', null, make('span', { textContent: 'Schedules' }), g.mine && button('Add', 'sm', () => openSchedule(g), 'plus')),
+    ...(cards.length ? cards : [make('div', { className: 'nosched', textContent: g.mine ? 'No schedule. This graph only runs when someone presses Run now.' : 'No schedule.' })]));
+  return [make('div', { className: 'pane' }, runsTable(g)), side];
+}
+
+// ---- one run: the DAG version that ran, read-only, with what every box produced for the chosen transcript ----
+const rp = { id: null, dag: null, items: [], pick: null, detail: null, node: null, find: '', view: { x: 0, y: 0, k: 1 } };
+const svgEl = (tag, attrs) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) el.setAttribute(k, attrs[k]); return el; };
+
+function runPage(r) {
+  Object.assign(rp, { id: r.id, dag: null, items: [], pick: null, detail: null, node: null, find: '' });
+  const find = make('input', { className: 'input', placeholder: 'Filter by id', oninput: () => { rp.find = find.value.trim().toLowerCase(); paintItems(); } });
+  const page = make('div', { className: 'runpage' },
+    make('div', { className: 'tlist' }, make('div', { className: 'thead' }, make('b', { textContent: 'Transcripts' }), make('span', { id: 'tcount', className: 'muted' })), find,
+      make('div', { id: 'titems' }), make('div', { id: 'tnote', className: 'note', hidden: true })),
+    make('div', { className: 'rmain' },
+      make('div', { id: 'stage', className: 'readonly' }, make('div', { id: 'world' }),
+        make('div', { className: 'zoomer' },
+          button('−', 'sm icon ghost', () => zoomRun(1 / 1.2)), make('span', { id: 'rZoom' }), button('+', 'sm icon ghost', () => zoomRun(1.2)), button('Fit', 'sm ghost', fitRun)),
+),
+      make('div', { className: 'rdock' },
+        make('div', null, make('span', { className: 'cap', textContent: 'Transcript' }), make('pre', { id: 'rIn', className: 'out' })),
+        make('div', null, make('span', { className: 'cap', id: 'rOutCap', textContent: 'Final output' }), make('pre', { id: 'rOut', className: 'out' })))),
+    make('div', { id: 'nodePanel', hidden: true }));
+  page.querySelector('#world').append(svgEl('svg', { id: 'wires' }));
+  const stage = page.querySelector('#stage');
+  stage.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    const box = stage.getBoundingClientRect();
+    if (ev.ctrlKey || ev.metaKey) zoomRun(Math.exp(-ev.deltaY * 0.01), ev.clientX - box.left, ev.clientY - box.top);
+    else { rp.view.x -= ev.deltaX; rp.view.y -= ev.deltaY; applyRunView(); }
+  }, { passive: false });
+  stage.addEventListener('mousedown', ev => {
+    if (ev.button !== 0 || ev.target.closest('.node, .zoomer')) return;
+    const sx = ev.clientX - rp.view.x, sy = ev.clientY - rp.view.y;
+    let moved = false;
+    const move = e => { moved = true; rp.view.x = e.clientX - sx; rp.view.y = e.clientY - sy; stage.classList.add('panning'); applyRunView(); };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); stage.classList.remove('panning'); if (!moved) pickNode(null); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+    ev.preventDefault();
+  });
+  loadRun(r.id);
+  return page;
+}
+
+const loadRun = guard(async id => {
+  const data = await api('GET', '/api/runs/' + id);
+  if (rp.id !== id) return;
+  rp.dag = data.dag; rp.items = data.items;
+  drawRun(); fitRun(); paintItems();
+  const first = rp.items.find(i => i.status === 'ok') || rp.items[0];
+  if (first) pickTranscript(first.transcript_id);
 });
+
+function paintItems() {
+  if (!$('titems')) return;
+  const shown = rp.items.filter(i => i.transcript_id.toLowerCase().includes(rp.find));
+  $('tcount').textContent = rp.items.length;
+  $('titems').replaceChildren(...shown.map(i => make('div', { className: `titem ${i.status === 'failed' ? 'failed' : ''} ${i.transcript_id === rp.pick ? 'on' : ''}`, title: i.status === 'failed' ? i.error : '',
+    onclick: () => pickTranscript(i.transcript_id) }, make('i'), i.transcript_id)));
+  const run = runs.find(x => x.id === rp.id), missing = run ? run.ok - rp.items.filter(i => i.status === 'ok').length : 0;
+  $('tnote').hidden = missing <= 0;
+  $('tnote').textContent = missing > 0 ? `${missing} more succeeded in this run, but a later run processed them again and replaced their results.` : '';
+}
+
+const pickTranscript = guard(async id => {
+  rp.pick = id; rp.detail = null;
+  paintItems();
+  const item = rp.items.find(i => i.transcript_id === id), runId = rp.id;
+  if (item.status === 'ok') {
+    const detail = await api('GET', `/api/runs/${runId}/items/${encodeURIComponent(id)}`);
+    if (rp.id !== runId || rp.pick !== id) return;
+    rp.detail = detail;
+  }
+  $('rIn').textContent = rp.detail ? rp.detail.transcript : '';
+  $('rOutCap').textContent = item.status === 'failed' ? 'Error' : 'Final output';
+  $('rOut').className = 'out' + (item.status === 'failed' ? ' bad' : '');
+  $('rOut').textContent = item.status === 'failed' ? item.error : JSON.stringify(rp.detail.final, null, 2);
+  drawRun(); paintNodePanel();
+});
+
+function pickNode(id) { rp.node = id; drawRun(); paintNodePanel(); }
+
+function applyRunView() {
+  const v = rp.view, stage = $('stage');
+  $('world').style.transform = `translate(${v.x}px,${v.y}px) scale(${v.k})`;
+  stage.style.backgroundSize = `${20 * v.k}px ${20 * v.k}px`; stage.style.backgroundPosition = `${v.x}px ${v.y}px`;
+  $('rZoom').textContent = Math.round(v.k * 100) + '%';
+}
+
+function zoomRun(factor, cx = $('stage').clientWidth / 2, cy = $('stage').clientHeight / 2) {
+  const v = rp.view, k = Math.min(2, Math.max(0.25, v.k * factor));
+  v.x = cx - (cx - v.x) * (k / v.k); v.y = cy - (cy - v.y) * (k / v.k); v.k = k;
+  applyRunView();
+}
+
+function fitRun() {
+  const els = [...$('world').querySelectorAll('.node')], stage = $('stage'), v = rp.view;
+  if (els.length) {
+    const x1 = Math.min(...els.map(e => e.offsetLeft)), y1 = Math.min(...els.map(e => e.offsetTop));
+    const x2 = Math.max(...els.map(e => e.offsetLeft + e.offsetWidth)), y2 = Math.max(...els.map(e => e.offsetTop + e.offsetHeight));
+    v.k = Math.min(1, Math.max(0.25, Math.min((stage.clientWidth - 120) / (x2 - x1), (stage.clientHeight - 100) / (y2 - y1))));
+    v.x = (stage.clientWidth - (x2 - x1) * v.k) / 2 - x1 * v.k; v.y = (stage.clientHeight - (y2 - y1) * v.k) / 2 - y1 * v.k;
+  }
+  applyRunView();
+}
+
+// Same boxes as on the Canvas page, but nothing can be moved or edited.
+function drawRun() {
+  const world = $('world'), wires = $('wires'), outputs = rp.detail && rp.detail.outputs;
+  if (!world) return;
+  world.querySelectorAll('.node').forEach(el => el.remove());
+  if (!rp.dag) return;
+  const point = (id, branch) => {
+    const el = world.querySelector(`.node[data-id="${id}"]`);
+    const port = el && (branch === undefined ? el.querySelector('.port.in') : [...el.querySelectorAll('.port.out')].find(p => p.dataset.branch === (branch ?? '')));
+    if (!port) return null;
+    const a = port.getBoundingClientRect(), box = $('stage').getBoundingClientRect();
+    return [(a.left + a.width / 2 - box.left - rp.view.x) / rp.view.k, (a.top + a.height / 2 - box.top - rp.view.y) / rp.view.k];
+  };
+  for (const node of rp.dag.nodes) {
+    const reached = outputs && node.name in outputs;
+    const el = make('div', { className: `node ${node.type}${node.id === rp.node ? ' sel' : ''}${outputs && !reached ? ' dim' : ''}`, onclick: () => pickNode(node.id) });
+    el.dataset.id = node.id; el.style.left = node.x + 'px'; el.style.top = node.y + 'px';
+    const out = branch => { const port = make('div', { className: 'port out' }); port.dataset.branch = branch ?? ''; return port; };
+    el.append(
+      make('div', { className: 'head' }, make('span', { className: 'badge', textContent: node.type[0].toUpperCase() }),
+        make('span', { className: 'name', textContent: node.name }), make('span', { className: 'kind', textContent: node.type })),
+      make('div', { className: 'port in' }));
+    if (node.categories) el.append(make('div', { className: 'branches' }, ...node.categories.map(c => make('div', { className: 'branch' }, make('label', { textContent: c }), out(c)))));
+    else el.append(out(null));
+    if (outputs) el.append(make('div', { className: 'result' + (reached ? '' : ' skipped') }, make('span', { textContent: reached ? outputs[node.name] : 'not reached' })));
+    world.append(el);
+  }
+  wires.replaceChildren();
+  for (const edge of rp.dag.edges) {
+    const a = point(edge.source, edge.branch ?? null), b = point(edge.target);
+    if (!a || !b) continue;
+    const bend = Math.max(40, Math.abs(b[0] - a[0]) / 2);
+    wires.append(svgEl('path', { class: 'wire', d: `M${a[0]},${a[1]} C${a[0] + bend},${a[1]} ${b[0] - bend},${b[1]} ${b[0]},${b[1]}` }));
+  }
+}
+
+function paintNodePanel() {
+  const panel = $('nodePanel'), node = rp.dag && rp.dag.nodes.find(n => n.id === rp.node);
+  if (!panel) return;
+  const was = panel.hidden;
+  panel.hidden = !node;
+  if (was !== panel.hidden) fitRun();   // the panel takes room from the DAG: keep the whole DAG in view
+  if (!node) return;
+  const outputs = rp.detail && rp.detail.outputs, reached = outputs && node.name in outputs;
+  const part = (label, value) => value ? make('div', { className: 'field' }, make('span', { textContent: label }), make('pre', { className: 'ro', textContent: value })) : null;
+  panel.replaceChildren(
+    make('div', { className: 'ihead' }, make('span', { className: 'pill plain', textContent: node.type[0].toUpperCase() + node.type.slice(1) }), make('b', { textContent: node.name }),
+      button('', 'sm icon ghost', () => pickNode(null), 'close')),
+    make('div', { className: 'ibody' },
+      make('div', { className: 'field' }, make('span', { textContent: rp.pick ? `Output for ${rp.pick}` : 'Output' }),
+        reached ? make('pre', { className: 'outbox', textContent: outputs[node.name] })
+          : make('div', { className: 'muted', textContent: !outputs ? 'No output: this transcript failed, or none is selected.' : 'Not reached for this transcript: a Categorize box before it chose another branch.' }),
+        reached && make('div', null, button('Copy', 'sm', guard(async () => { await navigator.clipboard.writeText(String(outputs[node.name])); banner('Copied'); }), 'copy'))),
+      part('Prompt', node.prompt), part('Categories', (node.categories || []).join(', ')), part('Model', node.model), part('System prompt', node.system)));
+}
+
+function render() {
+  const hash = decodeURIComponent(location.hash), match = /^#\/g\/([^/]+)\/([^/]+)(?:\/r\/(\d+))?$/.exec(hash);
+  const g = match && graphs.find(x => x.owner === match[1] && x.name === match[2]);
+  const r = g && match[3] && runsOf(g).find(x => x.id === +match[3]);
+  const view = $('view');
+  const keepScroll = [...view.children].map(c => c.scrollTop);
+  const crumb = (text, href) => [make('a', { className: 'crumb', href, textContent: text }), make('span', { className: 'crumb faint', textContent: '/' })];
+  view.classList.toggle('detail', !!g && !match[3]);
+  if (!r) rp.id = null;
+  if (!match) {
+    $('top').replaceChildren(make('h1', { textContent: 'Jobs' }), make('span', { className: 'grow' }), button('Create job', 'primary', openCreate, 'plus'));
+    view.replaceChildren(graphsView());
+  } else if (!g || (match[3] && !r)) {
+    $('top').replaceChildren(...crumb('Jobs', '#'), make('h1', { textContent: 'Not found' }));
+    view.replaceChildren(make('div', { className: 'pane' }, make('div', { className: 'hint', textContent: !g ? `${match[1]}/${match[2]} is not deployed (any more).` : `Run #${match[3]} is not among the latest 50 runs.` })));
+  } else if (r) {
+    const counts = r.status === 'queued' ? '' : ` · ${r.ok} ok / ${r.failed} failed / ${r.found} found · ${r.tokens_in.toLocaleString()} tokens in, ${r.tokens_out.toLocaleString()} out`;
+    $('top').replaceChildren(...crumb('Jobs', '#'), ...crumb(g.name, `#/g/${key(g)}`), make('h1', { textContent: 'Run #' + r.id }), statusPill(r),
+      make('span', { className: 'meta', title: r.error || '', textContent: `v${r.graph_version || '?'} · ${r.trigger === 'schedule' ? 'Schedule' : 'Manual'} · ${when(r.started_at) || 'not started'}${took(r) ? ' · ' + took(r) : ''}${counts}` }));
+    // The run page keeps its own state (pan, chosen transcript and box), so the 10-second refresh must not rebuild it.
+    if (rp.id !== r.id) view.replaceChildren(runPage(r)); else paintItems();
+    return;
+  } else {
+    $('top').replaceChildren(...crumb('Jobs', '#'), make('h1', { textContent: g.name }), make('span', { className: 'pill plain ver', textContent: 'v' + g.version }),
+      make('span', { className: 'grow' }),
+      g.mine && button('Undeploy', 'ghost danger', guard(() => undeploy(g))),
+      g.mine && runSplit(g));
+    view.replaceChildren(...detailView(g));
+  }
+  [...view.children].forEach((c, i) => { c.scrollTop = keepScroll[i] || 0; });
+}
+
+const refresh = guard(async () => {
+  [graphs, schedules, runs] = await Promise.all([api('GET', '/api/graphs'), api('GET', '/api/schedules'), api('GET', '/api/runs')]);
+  render();
+});
+addEventListener('hashchange', () => { [...$('view').children].forEach(c => c.scrollTop = 0); render(); });
 
 const zones = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'UTC'];
 const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
 [...new Set([local, ...zones])].forEach(z => $('sZone').append(make('option', { value: z, textContent: z })));
+$('sIcon').append(icon('clock'));
 
 guard(async () => {
-  const info = await api('GET', '/api/me');
-  me = info.user;
-  $('who').textContent = `${me.name} (${me.alias}) · ${info.mode}${info.llm === 'fake' ? ' · FAKE MODEL' : ''}${info.traced ? '' : ' · LangSmith OFF'}`;
-  refresh();
+  me = (await shell('jobs')).user;
+  await refresh();
   // Only while someone is looking: a forgotten background tab should not poll all night.
   setInterval(() => { if (!document.hidden) refresh(); }, 10000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

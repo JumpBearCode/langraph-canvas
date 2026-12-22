@@ -215,6 +215,48 @@ async def test_a_failed_transcript_is_retried_by_later_runs_and_then_left_alone(
     assert (the_run(fixed["id"])["status"], the_run(fixed["id"])["ok"]) == ("succeeded", 3)
 
 
+async def test_the_run_page_gets_the_dag_that_ran_and_every_box_output_per_transcript(transcripts, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from appservice import main
+
+    alice = sign_in(ALICE)
+    monkeypatch.setattr(settings, "LOCAL_USER", ALICE)
+    deploy_as(alice)
+    with db.connect() as conn:
+        graph = db.get_graph(conn, "service-quality", alias="alice")
+    module = loader.load(graph)
+    original = module.run
+
+    async def blocked(text, **kwargs):
+        if kwargs.get("transcript_id") == "t-0002":
+            raise RuntimeError("content filter")
+        return await original(text, **kwargs)
+
+    monkeypatch.setattr(module, "run", blocked)
+    with db.connect() as conn:
+        run = db.queue_run(conn, alice["oid"], "service-quality", "manual", lookback_hours=1)
+    await run_queued()
+    web = TestClient(main.app)
+
+    page = web.get(f"/api/runs/{run['id']}").json()
+    assert page["run"]["status"] == "partial" and page["run"]["owner_alias"] == "alice"
+    assert [n["name"] for n in page["dag"]["nodes"]] == [n["name"] for n in SAMPLE["nodes"]]
+    assert page["items"] == [
+        {"transcript_id": "t-0001", "status": "ok"},
+        {"transcript_id": "t-0002", "status": "failed", "error": "RuntimeError: content filter"},
+        {"transcript_id": "t-0003", "status": "ok"},
+    ]
+
+    item = web.get(f"/api/runs/{run['id']}/items/t-0001").json()
+    assert item["transcript"].startswith("Agent:") and set(item["final"]) <= set(item["outputs"])
+    assert {"summary", "sentiment", "agent_politeness", "is_complaint"} <= set(item["outputs"])
+
+    # A failed transcript has no stored result, and a run only answers for its own transcripts.
+    assert web.get(f"/api/runs/{run['id']}/items/t-0002").status_code == 404
+    assert web.get("/api/runs/999").status_code == 404 and web.get("/api/runs/999/items/t-0001").status_code == 404
+
+
 def test_a_run_whose_worker_died_is_marked_failed_and_does_not_block_the_graph():
     alice = sign_in(ALICE)
     deploy_as(alice)

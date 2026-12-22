@@ -26,7 +26,7 @@ from graph import codegen, tracing
 from graph.dagspec import DAG_ID_RE, DagError
 from shared import db, settings
 
-from . import auth, dag_store, deploy, runtime
+from . import auth, dag_store, deploy, run_results, runtime
 
 settings.load_appservice_settings()
 # Same rule as the container side: traced to LangSmith, or untraced on purpose.
@@ -292,6 +292,43 @@ def list_runs(request: Request, limit: int = 50):
     user = _user(request)
     with db.connect() as conn:
         return [dict(r, mine=r["owner_oid"] == user["oid"]) for r in db.list_runs(conn, max(1, min(limit, 200)))]
+
+
+@app.get("/api/runs/{run_id}")
+def run_detail(run_id: int, request: Request):
+    """One run for the run page: the run, the DAG version it ran, and the
+    transcripts it handled (ids only; the outputs of one come from the call below)."""
+    user, store = _session(request)
+    with db.connect() as conn:
+        run = db.get_run(conn, run_id)
+        if run is None:
+            return _problem(404, "not-found", f"there is no run {run_id}")
+        failures = db.run_failures(conn, run)
+    dag = None
+    if run["graph_version"]:  # empty until the run starts
+        raw = store.read(f"dags/{run['owner_oid']}/{run['graph_name']}/deployed/v{run['graph_version']:04d}/dag.json")
+        dag = json.loads(raw) if raw else None
+    failed = {f["transcript_id"] for f in failures}
+    items = [{"transcript_id": t, "status": "ok"} for t in run_results.open_results().transcript_ids(run) if t not in failed]
+    items += [{"transcript_id": f["transcript_id"], "status": "failed", "error": f["last_error"]} for f in failures]
+    obs.event("RUN.view", user=user["oid"], run=run_id, graph=f"{run['owner_alias']}/{run['graph_name']}", items=len(items))
+    return {"run": dict(run, mine=run["owner_oid"] == user["oid"]), "dag": dag, "items": sorted(items, key=lambda i: i["transcript_id"])}
+
+
+@app.get("/api/runs/{run_id}/items/{transcript_id}")
+def run_item(run_id: int, transcript_id: str, request: Request):
+    """Everything one transcript produced in that run: the output of every box,
+    the final output, and the transcript itself."""
+    user = _user(request)
+    with db.connect() as conn:
+        run = db.get_run(conn, run_id)
+    results = run_results.open_results()
+    doc = results.insight(run, transcript_id) if run else None
+    if doc is None:
+        return _problem(404, "not-found", f"run {run_id} has no stored result for transcript {transcript_id}")
+    obs.event("RUN.item", user=user["oid"], run=run_id, transcript=transcript_id)
+    return {"transcript_id": transcript_id, "transcript": results.transcript_text(transcript_id), "outputs": doc["outputs"],
+            "final": doc["final"], "tokens_in": doc["tokens_in"], "tokens_out": doc["tokens_out"]}
 
 
 @app.post("/api/graphs/{name}/runs")

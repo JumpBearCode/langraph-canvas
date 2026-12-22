@@ -184,6 +184,22 @@ def list_runs(conn, limit=50):
     ).fetchall()
 
 
+def get_run(conn, run_id):
+    return conn.execute(
+        "SELECT r.*, u.alias AS owner_alias FROM runs r JOIN users u ON u.oid = r.owner_oid WHERE r.id = %s", [run_id]
+    ).fetchone()
+
+
+def run_failures(conn, run):
+    """Transcripts whose latest failure happened in this run. A later run that
+    tries one again takes it over, so this is exact only for the newest run."""
+    return conn.execute(
+        "SELECT transcript_id, last_error, attempts FROM failed_transcripts "
+        "WHERE owner_oid = %s AND graph_name = %s AND last_run_id = %s ORDER BY transcript_id",
+        [run["owner_oid"], run["graph_name"], run["id"]],
+    ).fetchall()
+
+
 def enqueue_due_schedules(conn):
     """Turn every schedule whose time has come into a queued run, and move the
     schedule on to its next time. SKIP LOCKED: two workers never take the same one."""
